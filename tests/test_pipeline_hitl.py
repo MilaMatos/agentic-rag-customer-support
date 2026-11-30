@@ -61,7 +61,15 @@ class _FakeClassificador:
 
 
 class _FakeRedator:
-    def executar(self, pergunta_cliente: str, chunks, feedback_anterior=None, categoria="", historico_conversa="", forcar_escalonamento_limite=False):
+    def executar(
+        self,
+        pergunta_cliente: str,
+        chunks=None,
+        feedback_anterior=None,
+        historico_conversa: str = "",
+        modo_turno: str = "",
+        **kwargs,
+    ):
         cid = chunks[0]["chunk_id"] if chunks else "FORA_DE_ESCOPO"
         return {
             "mensagem_cliente": f"Sugestão para '{pergunta_cliente}' baseada em {cid}.",
@@ -71,7 +79,15 @@ class _FakeRedator:
 
 
 class _FakeAuditor:
-    def executar(self, pergunta_cliente: str, resposta_redator: str, chunks, historico_conversa="", forcar_escalonamento_limite=False):
+    def executar(
+        self,
+        pergunta_cliente: str,
+        resposta_redator: str,
+        chunks=None,
+        historico_conversa: str = "",
+        modo_turno: str = "",
+        **kwargs,
+    ):
         return VereditoAuditorSchema(
             analise_raciocinio="Resposta aderente ao manual.",
             aprovado_para_envio=True,
