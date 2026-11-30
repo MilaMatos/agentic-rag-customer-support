@@ -28,7 +28,7 @@ class AgenteClassificador:
 
         agente = Agent(
             role="Especialista em Triagem de Suporte B2B",
-            goal="Analisar o ticket do cliente e classificá-lo na taxonomia da empresa.",
+            goal="Classificar intenção, taxonomia e continuidade do atendimento.",
             backstory=prompts["system_prompt"],
             llm=self.llm,
             verbose=False,
@@ -38,9 +38,8 @@ class AgenteClassificador:
         task = Task(
             description=prompts["user_prompt"],
             expected_output=(
-                'JSON válido contendo exatamente as chaves: '
-                '"category", "priority", "initial_level", "triage_justification", '
-                '"is_followup" (boolean) e "search_query" (string).'
+                'JSON válido com as chaves: "intent_type", "category", "priority", '
+                '"initial_level", "triage_justification", "is_followup" e "search_query".'
             ),
             agent=agente,
         )

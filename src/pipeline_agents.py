@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 MAX_TENTATIVAS_CORRECAO = 1
 MIN_SIMILARITY = 0.30
+INTENCOES_SEM_RAG = {"SAUDACAO_OU_VAGO", "FORA_DO_DOMINIO"}
 
 
 class NexusSupportPipeline:
@@ -55,6 +56,59 @@ class NexusSupportPipeline:
         self._bg_futures: set[Future] = set()
         self._compactacoes_ativas: set[tuple[str, str]] = set()
 
+    @staticmethod
+    def _resolver_modo_turno(intent_type: str, chunks: list[dict[str, Any]]) -> str:
+        if intent_type in INTENCOES_SEM_RAG:
+            return intent_type
+        return "MANUAL" if chunks else "SEM_COBERTURA_MANUAL"
+
+    @staticmethod
+    def _montar_rag_info(
+        modo_turno: str,
+        chunks: list[dict[str, Any]],
+        reutilizar_cache: bool = False,
+        turno_no_topico: int = 1,
+    ) -> ContextoRAGSchema:
+        if chunks:
+            c = chunks[0]
+            return ContextoRAGSchema(
+                chunk_id=c["chunk_id"],
+                subcategoria=c["subcategory"],
+                score_similaridade=c["similarity_score"],
+                regra_escalonamento_aplicada=c["fatias"]["escalonamento"],
+                reutilizado_do_cache=reutilizar_cache,
+                turno_no_topico=turno_no_topico,
+            )
+
+        mapa_sem_chunk = {
+            "SAUDACAO_OU_VAGO": (
+                "AGUARDANDO_DETALHES",
+                "Saudacao/Vago",
+                "Sem busca vetorial; solicitar mais detalhes ao cliente em N1.",
+            ),
+            "FORA_DO_DOMINIO": (
+                "FORA_DO_DOMINIO",
+                "Fora do Dominio",
+                "Solicitação fora do escopo NexusTech; recusar sem escalonar.",
+            ),
+            "SEM_COBERTURA_MANUAL": (
+                "SEM_MANUAL",
+                "Sem Cobertura",
+                "Escalonamento padrão por ausência de documentação.",
+            ),
+        }
+        chunk_id, subcat, regra = mapa_sem_chunk.get(
+            modo_turno, mapa_sem_chunk["SEM_COBERTURA_MANUAL"]
+        )
+        return ContextoRAGSchema(
+            chunk_id=chunk_id,
+            subcategoria=subcat,
+            score_similaridade=0.0,
+            regra_escalonamento_aplicada=regra,
+            reutilizado_do_cache=False,
+            turno_no_topico=turno_no_topico,
+        )
+
     def _obter_classificacao(
         self,
         pergunta_cliente: str,
@@ -62,6 +116,7 @@ class NexusSupportPipeline:
     ) -> TicketClassification:
         if classificacao_externa:
             return TicketClassification(
+                intent_type=classificacao_externa.get("intent_type", "SUPORTE_VALIDO"),
                 category=classificacao_externa.get("category")
                 or classificacao_externa.get("categoria", "General Inquiry"),
                 priority=classificacao_externa.get("priority")
@@ -77,7 +132,7 @@ class NexusSupportPipeline:
         self,
         pergunta_cliente: str,
         chunks: list[dict[str, Any]],
-        categoria: str,
+        modo_turno: str,
         historico_agentes: str,
     ) -> tuple[dict[str, str], VereditoAuditorSchema, int]:
         feedback = None
@@ -91,16 +146,15 @@ class NexusSupportPipeline:
                 pergunta_cliente=pergunta_cliente,
                 chunks=chunks,
                 feedback_anterior=feedback,
-                categoria=categoria,
                 historico_conversa=historico_agentes,
-                forcar_escalonamento_limite=False,
+                modo_turno=modo_turno,
             )
             veredito = self.auditor.executar(
                 pergunta_cliente=pergunta_cliente,
                 resposta_redator=res_redator["texto_completo_auditoria"],
                 chunks=chunks,
                 historico_conversa=historico_agentes,
-                forcar_escalonamento_limite=False,
+                modo_turno=modo_turno,
             )
             if veredito.aprovado_para_envio:
                 break
@@ -108,8 +162,9 @@ class NexusSupportPipeline:
 
         return res_redator, veredito, tentativas
 
-    @staticmethod
+    @classmethod
     def _montar_sugestao(
+        cls,
         session_id: str,
         tenant_id: str,
         proximo_turno_global: int,
@@ -117,31 +172,19 @@ class NexusSupportPipeline:
         pergunta_cliente: str,
         triagem: TicketClassification,
         chunks: list[dict[str, Any]],
+        modo_turno: str,
         reutilizar_cache: bool,
         res_redator: dict[str, str],
         veredito: VereditoAuditorSchema,
         tentativas: int,
         tempos: dict[str, float],
     ) -> SugestaoCopilotoSchema:
-        if chunks:
-            c = chunks[0]
-            rag_info = ContextoRAGSchema(
-                chunk_id=c["chunk_id"],
-                subcategoria=c["subcategory"],
-                score_similaridade=c["similarity_score"],
-                regra_escalonamento_aplicada=c["fatias"]["escalonamento"],
-                reutilizado_do_cache=reutilizar_cache,
-                turno_no_topico=proximo_turno_topico,
-            )
-        else:
-            rag_info = ContextoRAGSchema(
-                chunk_id="FORA_DE_ESCOPO",
-                subcategoria="Nenhuma",
-                score_similaridade=0.0,
-                regra_escalonamento_aplicada="Escalonamento padrão por ausência de documentação.",
-                reutilizado_do_cache=False,
-                turno_no_topico=proximo_turno_topico,
-            )
+        rag_info = cls._montar_rag_info(
+            modo_turno=modo_turno,
+            chunks=chunks,
+            reutilizar_cache=reutilizar_cache,
+            turno_no_topico=proximo_turno_topico,
+        )
 
         caixa = CaixaRastreabilidadeSchema(
             ticket_id=f"{session_id}-T{proximo_turno_global}",
@@ -194,29 +237,26 @@ class NexusSupportPipeline:
         tempo_classificacao = round(time.time() - t0, 3)
 
         t1 = time.time()
-        chunks = self.retriever.buscar_chunks(
-            query=pergunta_cliente,
-            k=1,
-            category_filter=None,
-            min_similarity=MIN_SIMILARITY,
-        )
+        if triagem.intent_type in INTENCOES_SEM_RAG:
+            chunks = []
+        else:
+            query_busca = triagem.search_query.strip() if triagem.search_query else pergunta_cliente
+            chunks = self.retriever.buscar_chunks(
+                query=query_busca,
+                k=1,
+                category_filter=None,
+                min_similarity=MIN_SIMILARITY,
+            )
         tempo_rag = round(time.time() - t1, 3)
 
-        chunk_top1 = chunks[0] if chunks else {}
-        rag_trace = ContextoRAGSchema(
-            chunk_id=chunk_top1.get("chunk_id", "FORA_DE_ESCOPO"),
-            subcategoria=chunk_top1.get("subcategory", "N/A"),
-            score_similaridade=chunk_top1.get("similarity_score", 0.0),
-            regra_escalonamento_aplicada=chunk_top1.get("fatias", {}).get(
-                "escalonamento", "Escalonar para N2 por ausência de cobertura."
-            ),
-        )
+        modo_turno = self._resolver_modo_turno(triagem.intent_type, chunks)
+        rag_trace = self._montar_rag_info(modo_turno=modo_turno, chunks=chunks)
 
         t2 = time.time()
         dados_redator, veredito, tentativas_realizadas = self._executar_redacao_auditoria(
             pergunta_cliente=pergunta_cliente,
             chunks=chunks,
-            categoria=triagem.category,
+            modo_turno=modo_turno,
             historico_agentes="",
         )
         tempo_agentes_rag = round(time.time() - t2, 3)
@@ -254,7 +294,6 @@ class NexusSupportPipeline:
     def _triagem_e_rag_turno1_paralelo(
         self, pergunta_cliente: str
     ) -> tuple[TicketClassification, list[dict[str, Any]], float, float]:
-        """Executa Classificador e embedding em paralelo no Turno 1."""
         t0 = time.perf_counter()
         with ThreadPoolExecutor(max_workers=2) as pool:
             fut_triagem = pool.submit(
@@ -268,11 +307,15 @@ class NexusSupportPipeline:
             triagem.is_followup = False
 
             vetor = None
-            try:
-                vetor = fut_vetor.result()
-            except Exception as exc:
-                logger.warning("Fallback para busca padrão no Turno 1: %s", exc)
+            if triagem.intent_type not in INTENCOES_SEM_RAG:
+                try:
+                    vetor = fut_vetor.result()
+                except Exception as exc:
+                    logger.warning("Fallback para busca padrão no Turno 1: %s", exc)
         tempo_triagem = round(time.perf_counter() - t0, 3)
+
+        if triagem.intent_type in INTENCOES_SEM_RAG:
+            return triagem, [], tempo_triagem, 0.0
 
         t1 = time.perf_counter()
         if vetor is not None:
@@ -327,34 +370,44 @@ class NexusSupportPipeline:
             ctx_topico = self.session_repo.obter_contexto_topico(
                 session_id, categoria=triagem.category, tenant_id=tenant_id
             )
-            historico_agentes = ctx_topico["historico_formatado"]
+            historico_agentes = (
+                historico_recente
+                if triagem.intent_type in INTENCOES_SEM_RAG
+                else ctx_topico["historico_formatado"]
+            )
 
             t1 = time.perf_counter()
-            mesmo_topico = (
-                triagem.is_followup
-                and sessao_db.categoria_atual == triagem.category
-                and bool(sessao_db.chunks_em_cache)
-            )
-            if mesmo_topico:
-                reutilizar_cache = True
-                chunks = sessao_db.chunks_em_cache or []
-                proximo_turno_topico = sessao_db.turnos_no_topico_atual + 1
-            else:
-                query_busca = triagem.search_query.strip() if triagem.search_query else pergunta_cliente
-                chunks = self.retriever.buscar_chunks(
-                    query=query_busca,
-                    k=1,
-                    category_filter=None,
-                    min_similarity=MIN_SIMILARITY,
-                )
+            if triagem.intent_type in INTENCOES_SEM_RAG:
+                chunks = []
                 proximo_turno_topico = 1
+            else:
+                mesmo_topico = (
+                    triagem.is_followup
+                    and sessao_db.categoria_atual == triagem.category
+                    and bool(sessao_db.chunks_em_cache)
+                )
+                if mesmo_topico:
+                    reutilizar_cache = True
+                    chunks = sessao_db.chunks_em_cache or []
+                    proximo_turno_topico = sessao_db.turnos_no_topico_atual + 1
+                else:
+                    query_busca = triagem.search_query.strip() if triagem.search_query else pergunta_cliente
+                    chunks = self.retriever.buscar_chunks(
+                        query=query_busca,
+                        k=1,
+                        category_filter=None,
+                        min_similarity=MIN_SIMILARITY,
+                    )
+                    proximo_turno_topico = 1
             tempos["retrieval_s"] = round(time.perf_counter() - t1, 3)
+
+        modo_turno = self._resolver_modo_turno(triagem.intent_type, chunks)
 
         t2 = time.perf_counter()
         res_redator, veredito, tentativas = self._executar_redacao_auditoria(
             pergunta_cliente=pergunta_cliente,
             chunks=chunks,
-            categoria=triagem.category,
+            modo_turno=modo_turno,
             historico_agentes=historico_agentes,
         )
         tempos["redacao_e_auditoria_s"] = round(time.perf_counter() - t2, 3)
@@ -369,6 +422,7 @@ class NexusSupportPipeline:
             pergunta_cliente=pergunta_cliente,
             triagem=triagem,
             chunks=chunks,
+            modo_turno=modo_turno,
             reutilizar_cache=reutilizar_cache,
             res_redator=res_redator,
             veredito=veredito,
