@@ -3,7 +3,7 @@ from crewai import Agent, Task, Crew, Process
 
 from src.agents.llm_factory import LLMConfig, criar_llms_agente
 from src.agents.parsers import limpar_texto_resumo
-from src.agents.prompts.summarizer import construir_prompt_resumo
+from src.agents.summarizer.summarizer import construir_prompt_resumo
 from src.agents.retry import executar_crew_com_retry
 
 

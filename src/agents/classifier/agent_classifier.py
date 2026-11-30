@@ -3,7 +3,7 @@ from crewai import Agent, Task, Crew, Process
 
 from src.agents.llm_factory import LLMConfig, criar_llms_agente
 from src.agents.parsers import extrair_json_classificacao
-from src.agents.prompts.classifier import construir_prompt_classificador
+from src.agents.classifier.classifier import construir_prompt_classificador
 from src.agents.retry import executar_crew_com_retry
 from src.agents.schemas import TicketClassification
 

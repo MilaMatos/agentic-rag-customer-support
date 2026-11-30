@@ -12,10 +12,10 @@ import time
 from typing import Any, Optional
 from uuid import uuid4
 
-from src.agents.agent_auditor import AgenteAuditorQualidade
-from src.agents.agent_classifier import AgenteClassificador
-from src.agents.agent_redactor import AgenteRedatorN1
-from src.agents.agent_summarizer import AgenteResumo
+from src.agents.auditor.agent_auditor import AgenteAuditorQualidade
+from src.agents.classifier.agent_classifier import AgenteClassificador
+from src.agents.redactor.agent_redactor import AgenteRedatorN1
+from src.agents.summarizer.agent_summarizer import AgenteResumo
 from src.agents.schemas import (
     AtendimentoRedatorSchema,
     CaixaRastreabilidadeSchema,

@@ -4,7 +4,7 @@ from crewai import Agent, Task, Crew, Process
 
 from src.agents.llm_factory import LLMConfig, criar_llms_agente
 from src.agents.parsers import separar_mensagem_e_fonte
-from src.agents.prompts.redactor import construir_prompt_redator
+from src.agents.redactor.redactor import construir_prompt_redator
 from src.agents.retry import executar_crew_com_retry
 
 logging.getLogger("crewai.llms.base_llm").setLevel(logging.ERROR)

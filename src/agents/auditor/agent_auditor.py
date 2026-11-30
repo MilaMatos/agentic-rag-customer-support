@@ -3,7 +3,7 @@ from crewai import Agent, Task, Crew, Process
 
 from src.agents.llm_factory import LLMConfig, criar_llms_agente
 from src.agents.parsers import extrair_json_auditoria
-from src.agents.prompts.auditor import construir_prompt_auditor
+from src.agents.auditor.auditor import construir_prompt_auditor
 from src.agents.retry import executar_crew_com_retry
 from src.agents.schemas import VereditoAuditorSchema
 
