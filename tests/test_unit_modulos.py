@@ -4,8 +4,8 @@ from src.agents.parsers import (
     extrair_json_classificacao,
     separar_mensagem_e_fonte,
 )
-from src.agents.prompts.auditor import construir_prompt_auditor
-from src.agents.prompts.redactor import construir_prompt_redator
+from src.agents.auditor.auditor import construir_prompt_auditor
+from src.agents.redactor.redactor import construir_prompt_redator
 from src.rag.retriever import NexusRetriever
 
 
@@ -42,20 +42,61 @@ class TestUnitarioParsersEPrompts:
         resultado = separar_mensagem_e_fonte("Olá! Esqueci de colocar a tag no final.")
         assert resultado["fonte_citada"] == "NÃO_CITADA"
 
-    def test_prompt_redator_fora_de_escopo(self):
-        prompts = construir_prompt_redator(
+    def test_prompt_redator_modos_sem_chunk(self):
+        p_sem_manual = construir_prompt_redator(
+            pergunta_cliente="Como configuro webhook customizado no ERP?",
+            chunks_fatiados=[],
+        )
+        assert "[MODO: SEM_COBERTURA_MANUAL]" in p_sem_manual["user_prompt"]
+        assert "[[FONTE: SEM_MANUAL]]" in p_sem_manual["user_prompt"]
+
+        p_fora = construir_prompt_redator(
             pergunta_cliente="Me dê uma receita de bolo de chocolate.",
             chunks_fatiados=[],
+            modo_turno="FORA_DO_DOMINIO",
         )
-        assert "FORA_DE_ESCOPO" in prompts["user_prompt"]
+        assert "[MODO: FORA_DO_DOMINIO]" in p_fora["user_prompt"]
+        assert "[[FONTE: FORA_DO_DOMINIO]]" in p_fora["user_prompt"]
 
-    def test_prompt_auditor_fora_de_escopo(self):
-        prompts = construir_prompt_auditor(
-            pergunta_cliente="Qual a previsão do tempo?",
-            resposta_redator="Vou transferir para um especialista. [[FONTE: FORA_DE_ESCOPO]]",
+        p_saudacao = construir_prompt_redator(
+            pergunta_cliente="Oi",
+            chunks_fatiados=[],
+            modo_turno="SAUDACAO_OU_VAGO",
+        )
+        assert "[MODO: SAUDACAO_OU_VAGO]" in p_saudacao["user_prompt"]
+        assert "[[FONTE: AGUARDANDO_DETALHES]]" in p_saudacao["user_prompt"]
+
+    def test_prompt_auditor_modos_sem_chunk(self):
+        p_sem_manual = construir_prompt_auditor(
+            pergunta_cliente="Como integro webhook com SAP?",
+            resposta_redator="Vou transferir para um especialista. [[FONTE: SEM_MANUAL]]",
             chunks_fatiados=[],
         )
-        assert "[FORA_DE_ESCOPO]" in prompts["user_prompt"]
+        assert "[MODO: SEM_COBERTURA_MANUAL]" in p_sem_manual["user_prompt"]
+        assert "requer_escalonamento=true" in p_sem_manual["user_prompt"]
+
+        p_fora = construir_prompt_auditor(
+            pergunta_cliente="Qual a previsão do tempo?",
+            resposta_redator="Atendo apenas o ERP NexusTech. Posso ajudar com algo do sistema? [[FONTE: FORA_DO_DOMINIO]]",
+            chunks_fatiados=[],
+            modo_turno="FORA_DO_DOMINIO",
+        )
+        assert "[MODO: FORA_DO_DOMINIO]" in p_fora["user_prompt"]
+        assert "requer_escalonamento=false" in p_fora["user_prompt"]
+
+        p_saudacao = construir_prompt_auditor(
+            pergunta_cliente="Oi",
+            resposta_redator="Olá! Como posso ajudar com o sistema NexusTech hoje? [[FONTE: AGUARDANDO_DETALHES]]",
+            chunks_fatiados=[],
+            modo_turno="SAUDACAO_OU_VAGO",
+        )
+        assert "[MODO: SAUDACAO_OU_VAGO]" in p_saudacao["user_prompt"]
+        assert "requer_escalonamento=false" in p_saudacao["user_prompt"]
+
+    def test_extrair_json_auditoria_invalido_fail_safe(self):
+        res = extrair_json_auditoria("resposta quebrada sem json")
+        assert res["aprovado_para_envio"] is False
+        assert res["citou_fonte"] is False
 
     def test_extrair_json_auditoria_com_markdown_sujo(self):
         saida_suja = (

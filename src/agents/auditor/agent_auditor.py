@@ -3,7 +3,7 @@ from crewai import Agent, Task, Crew, Process
 
 from src.agents.llm_factory import LLMConfig, criar_llms_agente
 from src.agents.parsers import extrair_json_auditoria
-from src.agents.prompts.auditor import construir_prompt_auditor
+from src.agents.auditor.auditor import construir_prompt_auditor
 from src.agents.retry import executar_crew_com_retry
 from src.agents.schemas import VereditoAuditorSchema
 
@@ -18,21 +18,21 @@ class AgenteAuditorQualidade:
         self,
         pergunta_cliente: str,
         resposta_redator: str,
-        chunks: list[dict[str, Any]],
+        chunks: Optional[list[dict[str, Any]]] = None,
         historico_conversa: str = "",
-        forcar_escalonamento_limite: bool = False,
+        modo_turno: str = "",
     ) -> VereditoAuditorSchema:
         prompts = construir_prompt_auditor(
             pergunta_cliente=pergunta_cliente,
             resposta_redator=resposta_redator,
             chunks_fatiados=chunks,
             historico_conversa=historico_conversa,
-            forcar_escalonamento_limite=forcar_escalonamento_limite,
+            modo_turno=modo_turno,
         )
 
         agente = Agent(
             role="Auditor de Qualidade e Roteamento de Tickets",
-            goal="Auditar fidelidade da resposta e definir se requer escalonamento (true ou false).",
+            goal="Auditar fidelidade da resposta e definir se requer escalonamento imediato.",
             backstory=prompts["system_prompt"],
             llm=self.llm,
             verbose=False,

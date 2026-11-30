@@ -3,7 +3,10 @@ from crewai import Agent, Task, Crew, Process
 
 from src.agents.llm_factory import LLMConfig, criar_llms_agente
 from src.agents.parsers import limpar_texto_resumo
-from src.agents.prompts.summarizer import construir_prompt_resumo
+from src.agents.summarizer.summarizer import (
+    construir_prompt_compactacao_topico,
+    construir_prompt_resumo,
+)
 from src.agents.retry import executar_crew_com_retry
 
 
@@ -18,7 +21,7 @@ class AgenteResumo:
 
         agente = Agent(
             role="Analista de Handoff e Qualidade",
-            goal="Extrair os pontos críticos da resposta gerada para o histórico interno do ticket.",
+            goal="Extrair os pontos críticos do atendimento para o dossiê do especialista.",
             backstory=prompts["system_prompt"],
             llm=self.llm,
             verbose=False,
@@ -42,26 +45,24 @@ class AgenteResumo:
         transcricao_topico: str,
         resumo_anterior: str = "",
     ) -> str:
-        bloco_previo = f"Resumo anterior:\n{resumo_anterior}\n\n" if resumo_anterior else ""
-        prompt = (
-            f"Compacte a conversa abaixo sobre o tópico '{categoria}' em 2 a 4 frases objetivas.\n"
-            f"Preserve fatos técnicos, sintomas, testes já feitos pelo cliente (incluindo confirmações de sim/não) e pendências.\n"
-            f"Ignore saudações e preenchimentos sem valor técnico.\n\n"
-            f"{bloco_previo}Novas mensagens:\n{transcricao_topico}"
+        prompts = construir_prompt_compactacao_topico(
+            categoria=categoria,
+            resumo_anterior=resumo_anterior,
+            novas_mensagens=transcricao_topico,
         )
 
         agente = Agent(
             role="Analista de Memória Conversacional",
             goal="Condensar histórico de um tópico preservando todos os fatos técnicos.",
-            backstory="Você resume atendimentos de suporte técnico de forma concisa, fiel e sem inventar dados.",
+            backstory=prompts["system_prompt"],
             llm=self.llm,
             verbose=False,
             allow_delegation=False,
         )
 
         task = Task(
-            description=prompt,
-            expected_output="Resumo factual curto (2 a 4 frases) em português.",
+            description=prompts["user_prompt"],
+            expected_output="Parágrafo factual curto (2 a 4 frases) em português.",
             agent=agente,
         )
 

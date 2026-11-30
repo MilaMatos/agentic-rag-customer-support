@@ -130,9 +130,10 @@ def test_memoria_por_topico_compactacao_bg_e_handoff(monkeypatch):
 
     def mock_redator(**kw):
         historicos_recebidos.append(kw.get("historico_conversa", ""))
-        cat = kw.get("categoria")
-        fonte = "MAN-BILL-001-SEC-01" if cat == "Billing" else "MAN-TECH-001-SEC-03"
-        msg = "Envie o comprovante da fatura." if cat == "Billing" else "Limpe o cache no Chrome e desative a VPN."
+        chunks = kw.get("chunks") or []
+        is_bill = bool(chunks and "BILL" in chunks[0].get("chunk_id", ""))
+        fonte = "MAN-BILL-001-SEC-01" if is_bill else "MAN-TECH-001-SEC-03"
+        msg = "Envie o comprovante da fatura." if is_bill else "Limpe o cache no Chrome e desative a VPN."
         return {
             "mensagem_cliente": msg,
             "fonte_citada": fonte,
