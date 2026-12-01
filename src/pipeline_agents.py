@@ -483,6 +483,46 @@ class NexusSupportPipeline:
 
         return resultado
 
+    def escalar_sessao_db(
+        self,
+        session_id: str,
+        attendant_id: str,
+        mensagem_aviso: str,
+        tenant_id: str = "default",
+    ) -> dict[str, Any]:
+        """Escala a sessão para N2/N3 a qualquer momento (com ou sem sugestão pendente)."""
+        previa = self.session_repo.obter_transcricao_completa(session_id, tenant_id=tenant_id)
+        pendentes = self.session_repo.obter_mensagens_pendentes(session_id, tenant_id=tenant_id)
+
+        partes = []
+        if previa:
+            partes.append(previa)
+        for p in pendentes:
+            partes.append(f"CLIENTE: {p['content']}")
+        if mensagem_aviso:
+            partes.append(f"ATENDENTE N1: {mensagem_aviso}")
+
+        transcricao = "\n".join(partes).strip()
+        if transcricao:
+            handoff_summary = self.resumidor.executar(resposta_final_cliente=transcricao)
+        else:
+            handoff_summary = "Sessão escalada manualmente pelo atendente N1 sem histórico prévio."
+
+        dados_esc = self.session_repo.escalar_sessao_livre(
+            session_id=session_id,
+            tenant_id=tenant_id,
+            attendant_id=attendant_id,
+            mensagem_aviso=mensagem_aviso,
+            handoff_summary=handoff_summary,
+        )
+        return {
+            "session_id": session_id,
+            "status_sessao": "ESCALADA_N2",
+            "handoff_summary": handoff_summary,
+            "mensagem_final_enviada": mensagem_aviso,
+            **dados_esc,
+        }
+
     def encerrar_sessao_db(self, session_id: str, tenant_id: str = "default") -> None:
         self.session_repo.encerrar_sessao(session_id=session_id, tenant_id=tenant_id)
 

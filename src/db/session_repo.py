@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import uuid4
-from sqlalchemy import delete, select, func
+from sqlalchemy import delete, func, select
 
 from src.agents.schemas import (
     ConfirmacaoHumanaSchema,
@@ -18,6 +18,15 @@ class SessionRepository:
     def __init__(self, session_factory=SessionLocal, max_chars_topico: int = MAX_CHARS_TOPICO):
         self._session_factory = session_factory
         self.max_chars_topico = max_chars_topico
+
+    @staticmethod
+    def _parse_iso_datetime(valor: Optional[str]) -> Optional[datetime]:
+        if not valor:
+            return None
+        try:
+            return datetime.fromisoformat(valor)
+        except ValueError:
+            return None
 
     def obter_ou_criar_sessao(
         self,
@@ -52,6 +61,52 @@ class SessionRepository:
                 db.refresh(sessao)
             db.expunge(sessao)
             return sessao
+
+    def adicionar_mensagem_pendente(
+        self,
+        session_id: str,
+        tenant_id: str,
+        message_id: str,
+        content: str,
+        created_at: str,
+    ) -> list[dict[str, Any]]:
+        with self._session_factory() as db:
+            sessao = db.execute(
+                select(ChatSessionDB).where(
+                    ChatSessionDB.session_id == session_id,
+                    ChatSessionDB.tenant_id == tenant_id,
+                )
+            ).scalar_one_or_none()
+            if not sessao:
+                raise ValueError("Sessão não encontrada.")
+
+            pendentes = list(sessao.pending_client_messages or [])
+            pendentes.append(
+                {
+                    "message_id": message_id,
+                    "content": content,
+                    "created_at": created_at,
+                }
+            )
+            sessao.pending_client_messages = pendentes
+            db.commit()
+            return pendentes
+
+    def obter_mensagens_pendentes(
+        self,
+        session_id: str,
+        tenant_id: str = "default",
+    ) -> list[dict[str, Any]]:
+        with self._session_factory() as db:
+            sessao = db.execute(
+                select(ChatSessionDB).where(
+                    ChatSessionDB.session_id == session_id,
+                    ChatSessionDB.tenant_id == tenant_id,
+                )
+            ).scalar_one_or_none()
+            if not sessao:
+                return []
+            return list(sessao.pending_client_messages or [])
 
     def obter_historico_recente(
         self,
@@ -223,9 +278,12 @@ class SessionRepository:
             else:
                 sessao.turnos_no_topico_atual = 1
 
+            pendentes = list(sessao.pending_client_messages or [])
+
             sessao.categoria_atual = categoria
             sessao.chunks_em_cache = sugestao.chunks_usados
             sessao.pending_suggestion = None
+            sessao.pending_client_messages = None
             sessao.status = resultado.status_sessao
 
             # Reatribui dict para o SQLAlchemy detectar mutação no JSONB
@@ -240,17 +298,38 @@ class SessionRepository:
                 sessao.escalated_at = agora
                 sessao.handoff_summary = resultado.handoff_summary
 
-            db.add_all([
-                ChatMessageDB(
-                    message_id=f"MSG-{uuid4().hex[:12]}",
-                    session_id=sugestao.session_id,
-                    tenant_id=sugestao.tenant_id,
-                    turn_number=turno_atual,
-                    sender_role="CLIENT",
-                    topic_category=categoria,
-                    chunk_id=chunk_id,
-                    content=sugestao.pergunta_cliente,
-                ),
+            novas_msgs: list[ChatMessageDB] = []
+            if pendentes:
+                for p in pendentes:
+                    msg_kwargs: dict[str, Any] = {
+                        "message_id": p.get("message_id") or f"MSG-{uuid4().hex[:12]}",
+                        "session_id": sugestao.session_id,
+                        "tenant_id": sugestao.tenant_id,
+                        "turn_number": turno_atual,
+                        "sender_role": "CLIENT",
+                        "topic_category": categoria,
+                        "chunk_id": chunk_id,
+                        "content": p["content"],
+                    }
+                    criado_em = self._parse_iso_datetime(p.get("created_at"))
+                    if criado_em:
+                        msg_kwargs["created_at"] = criado_em
+                    novas_msgs.append(ChatMessageDB(**msg_kwargs))
+            else:
+                novas_msgs.append(
+                    ChatMessageDB(
+                        message_id=f"MSG-{uuid4().hex[:12]}",
+                        session_id=sugestao.session_id,
+                        tenant_id=sugestao.tenant_id,
+                        turn_number=turno_atual,
+                        sender_role="CLIENT",
+                        topic_category=categoria,
+                        chunk_id=chunk_id,
+                        content=sugestao.pergunta_cliente,
+                    )
+                )
+
+            novas_msgs.append(
                 ChatMessageDB(
                     message_id=f"MSG-{uuid4().hex[:12]}",
                     session_id=sugestao.session_id,
@@ -260,8 +339,10 @@ class SessionRepository:
                     topic_category=categoria,
                     chunk_id=chunk_id,
                     content=resultado.mensagem_final_enviada,
-                ),
-            ])
+                    created_at=agora,
+                )
+            )
+            db.add_all(novas_msgs)
 
             trace = db.execute(
                 select(CopilotTraceabilityDB).where(
@@ -279,6 +360,104 @@ class SessionRepository:
 
             db.commit()
             return categoria_anterior if trocou_topico else None
+
+    def escalar_sessao_livre(
+        self,
+        session_id: str,
+        tenant_id: str,
+        attendant_id: str,
+        mensagem_aviso: str,
+        handoff_summary: str,
+    ) -> dict[str, Any]:
+        """Escala a sessão para N2/N3 a qualquer momento, efetivando pendentes e aviso do N1."""
+        agora = datetime.now(timezone.utc)
+        with self._session_factory() as db:
+            sessao = db.execute(
+                select(ChatSessionDB).where(
+                    ChatSessionDB.session_id == session_id,
+                    ChatSessionDB.tenant_id == tenant_id,
+                )
+            ).scalar_one_or_none()
+            if not sessao:
+                raise ValueError("Sessão não encontrada.")
+
+            pendentes = list(sessao.pending_client_messages or [])
+            pending_sug = sessao.pending_suggestion or {}
+
+            sessao.turno_global = (sessao.turno_global or 0) + 1
+            turno_atual = sessao.turno_global
+
+            categoria = sessao.categoria_atual
+            chunk_id = None
+            if pending_sug:
+                caixa = pending_sug.get("caixa_rastreabilidade") or {}
+                categoria = (caixa.get("triagem_inicial") or {}).get("category") or categoria
+                chunk_id = (caixa.get("rag_contexto") or {}).get("chunk_id")
+                if categoria:
+                    sessao.categoria_atual = categoria
+
+            novas_msgs: list[ChatMessageDB] = []
+            for p in pendentes:
+                msg_kwargs: dict[str, Any] = {
+                    "message_id": p.get("message_id") or f"MSG-{uuid4().hex[:12]}",
+                    "session_id": session_id,
+                    "tenant_id": tenant_id,
+                    "turn_number": turno_atual,
+                    "sender_role": "CLIENT",
+                    "topic_category": categoria,
+                    "chunk_id": chunk_id,
+                    "content": p["content"],
+                }
+                criado_em = self._parse_iso_datetime(p.get("created_at"))
+                if criado_em:
+                    msg_kwargs["created_at"] = criado_em
+                novas_msgs.append(ChatMessageDB(**msg_kwargs))
+
+            msg_n1_id = f"MSG-{uuid4().hex[:12]}"
+            if mensagem_aviso:
+                novas_msgs.append(
+                    ChatMessageDB(
+                        message_id=msg_n1_id,
+                        session_id=session_id,
+                        tenant_id=tenant_id,
+                        turn_number=turno_atual,
+                        sender_role="HUMAN_N1",
+                        topic_category=categoria,
+                        chunk_id=chunk_id,
+                        content=mensagem_aviso,
+                        created_at=agora,
+                    )
+                )
+
+            if novas_msgs:
+                db.add_all(novas_msgs)
+
+            suggestion_id = pending_sug.get("suggestion_id")
+            if suggestion_id:
+                trace = db.execute(
+                    select(CopilotTraceabilityDB).where(
+                        CopilotTraceabilityDB.suggestion_id == suggestion_id,
+                        CopilotTraceabilityDB.tenant_id == tenant_id,
+                    )
+                ).scalar_one_or_none()
+                if trace:
+                    trace.human_final_text = mensagem_aviso
+                    trace.human_action = "ESCALADA_N2"
+                    trace.atendente_id = attendant_id
+                    trace.confirmed_at = agora
+
+            sessao.pending_suggestion = None
+            sessao.pending_client_messages = None
+            sessao.status = "ESCALADA_N2"
+            sessao.escalated_at = agora
+            sessao.handoff_summary = handoff_summary
+            db.commit()
+
+            return {
+                "message_id": msg_n1_id if mensagem_aviso else None,
+                "categoria_atual": sessao.categoria_atual,
+                "escalated_at": agora.isoformat(),
+            }
 
     def atualizar_resumo_topico(
         self,
@@ -323,6 +502,7 @@ class SessionRepository:
             sessao.chunks_em_cache = None
             sessao.topic_contexts = None
             sessao.pending_suggestion = None
+            sessao.pending_client_messages = None
             db.commit()
 
     def limpar_sessao_teste(self, session_id: str) -> None:
@@ -447,10 +627,11 @@ class SessionRepository:
 
             dados = self._serializar_sessao(sessao)
             dados["pending_suggestion"] = sessao.pending_suggestion
+            dados["pending_client_messages"] = list(sessao.pending_client_messages or [])
             dados["auditor_escalation_reason"] = self._extrair_motivo_auditoria(trace_escalada)
             dados["mensagens"] = self.listar_mensagens_sessao(session_id, tenant_id=tenant_id)
             return dados
-        
+
     def registrar_mensagem_direta(
         self,
         session_id: str,
