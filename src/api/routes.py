@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from uuid import uuid4
@@ -18,10 +19,14 @@ from sqlalchemy import text
 
 from src.agents.schemas import ConfirmacaoHumanaSchema
 from src.api.dependencies import get_pipeline, get_session_repo, get_tenant_id
+from src.api.manual_loader import buscar_manual_por_chunk
 from src.api.schemas import (
     ConfirmSuggestionRequest,
     ConfirmSuggestionResponse,
     CreateSessionRequest,
+    EscalateSessionRequest,
+    EscalateSessionResponse,
+    ManualChunkResponse,
     PublicMessageResponse,
     SendMessageAcceptedResponse,
     SendMessageRequest,
@@ -39,6 +44,15 @@ from src.pipeline_agents import NexusSupportPipeline
 
 router = APIRouter()
 
+COPILOT_DEBOUNCE_SECONDS = float(os.getenv("COPILOT_DEBOUNCE_SECONDS", "2.5"))
+DEFAULT_ESCALATION_NOTICE = (
+    "Estou encaminhando o seu atendimento para um especialista da nossa equipe dedicada, "
+    "que dará continuidade ao seu caso por aqui."
+)
+
+_debounce_tasks: dict[str, asyncio.Task] = {}
+_generation_tokens: dict[str, int] = {}
+
 
 def _agora_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -49,6 +63,16 @@ def _erro_api(status_code: int, error_code: str, message: str, detail: Any = Non
         status_code=status_code,
         detail={"error_code": error_code, "message": message, "detail": detail},
     )
+
+
+def _cancelar_processamento_sessao(session_id: str) -> int:
+    """Invalida execuções anteriores do copiloto e cancela debounce pendente."""
+    novo_token = _generation_tokens.get(session_id, 0) + 1
+    _generation_tokens[session_id] = novo_token
+    task_antiga = _debounce_tasks.pop(session_id, None)
+    if task_antiga and not task_antiga.done():
+        task_antiga.cancel()
+    return novo_token
 
 
 def check_db_ready() -> bool:
@@ -106,28 +130,57 @@ async def _notificar_encerramento(tenant_id: str, session_id: str, closed_by: st
 
 async def _processar_copiloto_em_background(
     pipeline: NexusSupportPipeline,
+    repo: SessionRepository,
     tenant_id: str,
     session_id: str,
-    client_message_id: str,
-    content: str,
+    generation_id: int,
+    fallback_message_id: str,
+    fallback_content: str,
+    usar_debounce: bool = True,
 ) -> None:
-    await ws_manager.send_to_agents(
-        tenant_id=tenant_id,
-        event_type="copilot.processing",
-        data={
-            "session_id": session_id,
-            "client_message_id": client_message_id,
-            "status": "IA_PROCESSANDO",
-        },
-    )
+    try:
+        if usar_debounce and COPILOT_DEBOUNCE_SECONDS > 0:
+            await asyncio.sleep(COPILOT_DEBOUNCE_SECONDS)
+    except asyncio.CancelledError:
+        return
+
+    if _generation_tokens.get(session_id) != generation_id:
+        return
 
     try:
+        pendentes = await asyncio.to_thread(
+            repo.obter_mensagens_pendentes,
+            session_id=session_id,
+            tenant_id=tenant_id,
+        )
+        if pendentes:
+            conteudo_concatenado = "\n".join(m["content"] for m in pendentes)
+            client_message_id = pendentes[-1]["message_id"]
+        else:
+            conteudo_concatenado = fallback_content
+            client_message_id = fallback_message_id
+
+        await ws_manager.send_to_agents(
+            tenant_id=tenant_id,
+            event_type="copilot.processing",
+            data={
+                "session_id": session_id,
+                "client_message_id": client_message_id,
+                "status": "IA_PROCESSANDO",
+            },
+        )
+
         sugestao = await asyncio.to_thread(
             pipeline.gerar_sugestao_db,
             session_id=session_id,
-            pergunta_cliente=content,
+            pergunta_cliente=conteudo_concatenado,
             tenant_id=tenant_id,
         )
+
+        # Descarta silenciosamente se chegou nova mensagem, confirmação, escalonamento ou encerramento
+        if _generation_tokens.get(session_id) != generation_id:
+            return
+
         caixa = sugestao.caixa_rastreabilidade
         triagem = caixa.triagem_inicial
         rag = caixa.rag_contexto
@@ -141,6 +194,7 @@ async def _processar_copiloto_em_background(
                 "suggestion_id": sugestao.suggestion_id,
                 "client_message_id": client_message_id,
                 "ai_suggested_text": sugestao.mensagem_sugerida,
+                "pending_client_messages": pendentes,
                 "triagem": {
                     "category": triagem.category,
                     "priority": triagem.priority,
@@ -165,19 +219,24 @@ async def _processar_copiloto_em_background(
             },
         )
     except Exception as exc:
+        if _generation_tokens.get(session_id) != generation_id:
+            return
         await ws_manager.send_to_agents(
             tenant_id=tenant_id,
             event_type="copilot.error",
             data={
                 "session_id": session_id,
-                "client_message_id": client_message_id,
+                "client_message_id": fallback_message_id,
                 "error_message": f"Falha ao gerar sugestão do copiloto: {exc}",
             },
         )
+    finally:
+        if _debounce_tasks.get(session_id) is asyncio.current_task():
+            _debounce_tasks.pop(session_id, None)
 
 
 # ---------------------------------------------------------------------------
-# Health Checks
+# Health Checks e Manuais (Knowledge Base)
 # ---------------------------------------------------------------------------
 
 @router.get("/health")
@@ -194,6 +253,18 @@ def readiness_check(db_ok: bool = Depends(check_db_ready)) -> dict[str, str]:
             "PostgreSQL indisponível no momento.",
         )
     return {"status": "ready", "database": "connected"}
+
+
+@router.get("/api/v1/manuals/{chunk_id}", response_model=ManualChunkResponse)
+def obter_manual_por_chunk(chunk_id: str) -> ManualChunkResponse:
+    manual = buscar_manual_por_chunk(chunk_id)
+    if not manual:
+        raise _erro_api(
+            status.HTTP_404_NOT_FOUND,
+            "MANUAL_NOT_FOUND",
+            f"Manual ou seção não localizada para '{chunk_id}'.",
+        )
+    return ManualChunkResponse(**manual)
 
 
 # ---------------------------------------------------------------------------
@@ -269,13 +340,25 @@ def obter_mensagens_sessao(
         for m in detalhe.get("mensagens", [])
     ]
 
+    pendentes_publicas = [
+        PublicMessageResponse(
+            message_id=m["message_id"],
+            turn_number=(detalhe.get("turno_global") or 0) + 1,
+            sender_role="CLIENT",
+            content=m["content"],
+            created_at=m.get("created_at"),
+        )
+        for m in detalhe.get("pending_client_messages", [])
+    ]
+
     # Regra de Ouro de Privacidade: visão cliente NUNCA recebe sugestão pendente nem metadados internos
     if view == "client":
         return SessionMessagesResponse(
             session_id=session_id,
             status=detalhe["status"],
-            messages=mensagens_publicas,
+            messages=mensagens_publicas + pendentes_publicas,
             pending_suggestion=None,
+            pending_client_messages=[],
             categoria_atual=None,
             turnos_no_topico_atual=None,
         )
@@ -285,6 +368,7 @@ def obter_mensagens_sessao(
         status=detalhe["status"],
         messages=mensagens_publicas,
         pending_suggestion=detalhe.get("pending_suggestion"),
+        pending_client_messages=pendentes_publicas,
         categoria_atual=detalhe.get("categoria_atual"),
         turnos_no_topico_atual=detalhe.get("turnos_no_topico_atual", 0),
     )
@@ -350,6 +434,15 @@ async def enviar_mensagem_cliente(
     client_message_id = f"MSG-{uuid4().hex[:12]}"
     agora = _agora_iso()
 
+    await asyncio.to_thread(
+        repo.adicionar_mensagem_pendente,
+        session_id=session_id,
+        tenant_id=tenant_id,
+        message_id=client_message_id,
+        content=body.content,
+        created_at=agora,
+    )
+
     await ws_manager.send_to_agents(
         tenant_id=tenant_id,
         event_type="client.message_received",
@@ -361,14 +454,33 @@ async def enviar_mensagem_cliente(
         },
     )
 
-    background_tasks.add_task(
-        _processar_copiloto_em_background,
-        pipeline=pipeline,
-        tenant_id=tenant_id,
-        session_id=session_id,
-        client_message_id=client_message_id,
-        content=body.content,
-    )
+    generation_id = _cancelar_processamento_sessao(session_id)
+    if COPILOT_DEBOUNCE_SECONDS > 0:
+        task = asyncio.create_task(
+            _processar_copiloto_em_background(
+                pipeline=pipeline,
+                repo=repo,
+                tenant_id=tenant_id,
+                session_id=session_id,
+                generation_id=generation_id,
+                fallback_message_id=client_message_id,
+                fallback_content=body.content,
+                usar_debounce=True,
+            )
+        )
+        _debounce_tasks[session_id] = task
+    else:
+        background_tasks.add_task(
+            _processar_copiloto_em_background,
+            pipeline=pipeline,
+            repo=repo,
+            tenant_id=tenant_id,
+            session_id=session_id,
+            generation_id=generation_id,
+            fallback_message_id=client_message_id,
+            fallback_content=body.content,
+            usar_debounce=False,
+        )
 
     return SendMessageAcceptedResponse(
         message_id=client_message_id,
@@ -399,6 +511,8 @@ async def confirmar_sugestao(
             "SESSION_ESCALATED",
             "Sessão escalada para N2/N3. O atendente N1 não pode mais enviar mensagens.",
         )
+
+    _cancelar_processamento_sessao(session_id)
 
     confirmacao = ConfirmacaoHumanaSchema(
         suggestion_id=suggestion_id,
@@ -476,6 +590,101 @@ async def confirmar_sugestao(
         edit_ratio=resultado.edit_ratio,
         handoff_summary=resultado.handoff_summary,
         confirmed_at=agora,
+    )
+
+
+@router.post(
+    "/api/v1/sessions/{session_id}/escalate",
+    response_model=EscalateSessionResponse,
+)
+async def escalar_sessao_livre(
+    session_id: str,
+    body: EscalateSessionRequest,
+    tenant_id: str = Depends(get_tenant_id),
+    repo: SessionRepository = Depends(get_session_repo),
+    pipeline: NexusSupportPipeline = Depends(get_pipeline),
+) -> EscalateSessionResponse:
+    detalhe = repo.obter_detalhe_sessao(session_id=session_id, tenant_id=tenant_id)
+    if not detalhe:
+        raise _erro_api(
+            status.HTTP_404_NOT_FOUND,
+            "SESSION_NOT_FOUND",
+            "Sessão não localizada para o tenant informado.",
+        )
+    if detalhe["status"] == "ENCERRADA":
+        raise _erro_api(
+            status.HTTP_409_CONFLICT,
+            "SESSION_CLOSED",
+            "Esta sessão já foi encerrada.",
+        )
+    if detalhe["status"] == "ESCALADA_N2":
+        raise _erro_api(
+            status.HTTP_409_CONFLICT,
+            "SESSION_ALREADY_ESCALATED",
+            "Esta sessão já está sob posse do especialista N2/N3.",
+        )
+
+    _cancelar_processamento_sessao(session_id)
+
+    texto_aviso = (body.message_to_client or "").strip() or DEFAULT_ESCALATION_NOTICE
+    resultado = await asyncio.to_thread(
+        pipeline.escalar_sessao_db,
+        session_id=session_id,
+        attendant_id=body.attendant_id,
+        mensagem_aviso=texto_aviso,
+        tenant_id=tenant_id,
+    )
+
+    agora = resultado.get("escalated_at") or _agora_iso()
+
+    # Envia a mensagem de aviso como bolha no chat para Cliente e N1
+    payload_msg = {
+        "session_id": session_id,
+        "message_id": resultado.get("message_id") or f"MSG-{uuid4().hex[:12]}",
+        "sender_role": "HUMAN_N1",
+        "content": texto_aviso,
+        "created_at": agora,
+    }
+    await ws_manager.send_to_client(
+        tenant_id=tenant_id,
+        session_id=session_id,
+        event_type="agent.message_sent",
+        data=payload_msg,
+    )
+    await ws_manager.send_to_agents(
+        tenant_id=tenant_id,
+        event_type="agent.message_sent",
+        data=payload_msg,
+    )
+
+    # Notifica escalonamento (sanitizado para o cliente; dossiê para N1 e Especialista)
+    await ws_manager.send_to_client(
+        tenant_id=tenant_id,
+        session_id=session_id,
+        event_type="session.escalated",
+        data={
+            "session_id": session_id,
+            "status": "ESCALADA_N2",
+            "system_notice": texto_aviso,
+        },
+    )
+    payload_interno = {
+        "session_id": session_id,
+        "status": "ESCALADA_N2",
+        "handoff_summary": resultado.get("handoff_summary"),
+        "categoria_atual": resultado.get("categoria_atual"),
+        "escalated_at": agora,
+    }
+    await ws_manager.send_to_agents(tenant_id=tenant_id, event_type="session.escalated", data=payload_interno)
+    await ws_manager.send_to_specialists(tenant_id=tenant_id, event_type="session.escalated", data=payload_interno)
+
+    return EscalateSessionResponse(
+        session_id=session_id,
+        message_id=resultado.get("message_id"),
+        session_status="ESCALADA_N2",
+        message_sent=texto_aviso,
+        handoff_summary=resultado.get("handoff_summary"),
+        escalated_at=agora,
     )
 
 
@@ -620,6 +829,7 @@ async def encerrar_sessao_n1(
             "SESSION_ESCALATED",
             "Sessão escalada para N2/N3. Apenas o especialista ou o cliente podem encerrar.",
         )
+    _cancelar_processamento_sessao(session_id)
     await asyncio.to_thread(
         pipeline.encerrar_sessao_db,
         session_id=session_id,
@@ -643,6 +853,7 @@ async def encerrar_sessao_cliente(
             "SESSION_NOT_FOUND",
             "Sessão não localizada para o tenant informado.",
         )
+    _cancelar_processamento_sessao(session_id)
     await asyncio.to_thread(
         pipeline.encerrar_sessao_db,
         session_id=session_id,
@@ -666,6 +877,7 @@ async def resolver_chamado_especialista(
             "SESSION_NOT_FOUND",
             "Sessão não localizada para o tenant informado.",
         )
+    _cancelar_processamento_sessao(session_id)
     await asyncio.to_thread(
         pipeline.encerrar_sessao_db,
         session_id=session_id,
