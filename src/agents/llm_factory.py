@@ -31,10 +31,10 @@ class LLMConfig:
 
 
 MODEL_DEFAULTS: dict[str, dict[str, Any]] = {
-    "nvidia/nemotron-3.5-bolt-e4b": {"max_tokens": 1024, "timeout": 25},
-    "nvidia/nemotron-3.5-lightning-30b-a3b": {"max_tokens": 2048, "timeout": 30},
-    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"max_tokens": 2048, "timeout": 40},
-    "nvidia/nemotron-3-ultra-550b-a55b": {"max_tokens": 2048, "timeout": 45},
+    "nvidia/nemotron-3.5-bolt-e4b": {"max_tokens": 1024, "timeout": 15},
+    "nvidia/nemotron-3.5-lightning-30b-a3b": {"max_tokens": 2048, "timeout": 20},
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"max_tokens": 2048, "timeout": 25},
+    "nvidia/nemotron-3-ultra-550b-a55b": {"max_tokens": 2048, "timeout": 25},
 }
 
 DEFAULT_AGENT_MODELS: dict[str, dict[str, dict[str, Any]]] = {
@@ -88,6 +88,7 @@ def criar_llm(spec: str | LLMConfig | dict[str, Any], **overrides: Any) -> LLM:
         "temperature": cfg.temperature,
         "max_tokens": cfg.max_tokens,
         "timeout": cfg.timeout,
+        "max_retries": 0,
         "context_window_size": cfg.context_window_size,
     }
     if extra:

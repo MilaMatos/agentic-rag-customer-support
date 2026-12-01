@@ -46,6 +46,7 @@ class SessionMessagesResponse(BaseModel):
     status: str
     messages: list[PublicMessageResponse]
     pending_suggestion: Optional[dict[str, Any]] = None
+    pending_client_messages: list[PublicMessageResponse] = Field(default_factory=list)
     categoria_atual: Optional[str] = None
     turnos_no_topico_atual: Optional[int] = None
 
@@ -80,6 +81,20 @@ class ConfirmSuggestionResponse(BaseModel):
     confirmed_at: Optional[str] = None
 
 
+class EscalateSessionRequest(BaseModel):
+    attendant_id: str = Field(default="n1_default", min_length=1, max_length=64)
+    message_to_client: Optional[str] = None
+
+
+class EscalateSessionResponse(BaseModel):
+    session_id: str
+    message_id: Optional[str] = None
+    session_status: str
+    message_sent: str
+    handoff_summary: Optional[str] = None
+    escalated_at: Optional[str] = None
+
+
 class SpecialistQueueItem(BaseModel):
     session_id: str
     customer_name: Optional[str] = None
@@ -104,3 +119,12 @@ class SpecialistSessionDetailResponse(BaseModel):
     handoff_summary: Optional[str] = None
     escalated_at: Optional[str] = None
     messages: list[PublicMessageResponse] = Field(default_factory=list)
+
+class ManualChunkResponse(BaseModel):
+    chunk_id: str
+    doc_id: str
+    category: str
+    section_number: Optional[int] = None
+    section_title: Optional[str] = None
+    section_content: Optional[str] = None
+    full_content: str

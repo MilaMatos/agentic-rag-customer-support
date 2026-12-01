@@ -39,6 +39,9 @@ export const api = {
     return apiFetch(`/api/v1/sessions${q}`, {}, tenantId);
   },
 
+  getManual: (chunkId, tenantId = DEFAULT_TENANT) =>
+    apiFetch(`/api/v1/manuals/${encodeURIComponent(chunkId)}`, {}, tenantId),
+
   getMessages: (sessionId, view = 'client', tenantId = DEFAULT_TENANT) =>
     apiFetch(`/api/v1/sessions/${sessionId}/messages?view=${view}`, {}, tenantId),
 
@@ -52,6 +55,13 @@ export const api = {
   confirmSuggestion: (sessionId, suggestionId, payload, tenantId = DEFAULT_TENANT) =>
     apiFetch(
       `/api/v1/sessions/${sessionId}/suggestions/${suggestionId}/confirm`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      tenantId
+    ),
+
+  escalateSession: (sessionId, payload = {}, tenantId = DEFAULT_TENANT) =>
+    apiFetch(
+      `/api/v1/sessions/${sessionId}/escalate`,
       { method: 'POST', body: JSON.stringify(payload) },
       tenantId
     ),
@@ -101,3 +111,4 @@ export function formatTime(iso) {
     return '';
   }
 }
+

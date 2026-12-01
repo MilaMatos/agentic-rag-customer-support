@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, DEFAULT_TENANT, formatTime, getInitials } from '../services/api';
+import ManualModal from './ManualModal';
 
 const FILTER_MAP = {
   Open: (s) => s.status !== 'ESCALADA_N2' && s.status !== 'ENCERRADA',
@@ -11,6 +12,25 @@ function statusBadge(status) {
   if (status === 'ESCALADA_N2') return 'bg-warning-container text-on-warning-container';
   if (status === 'ENCERRADA') return 'bg-light-surface-container text-light-on-surface-variant';
   return 'bg-light-tertiary-container text-light-on-tertiary-container';
+}
+
+function mergePendingMessages(persistedMessages = [], apiPending = [], livePending = []) {
+  const persistedIds = new Set(persistedMessages.map((m) => m.message_id));
+  const seen = new Set();
+  const merged = [];
+
+  for (const m of [...apiPending, ...livePending]) {
+    if (!m?.content) continue;
+    const id = m.message_id || `${m.created_at || ''}-${m.content}`;
+    if (persistedIds.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    merged.push({
+      message_id: id,
+      content: m.content,
+      created_at: m.created_at || null,
+    });
+  }
+  return merged;
 }
 
 export default function AgentView() {
@@ -25,7 +45,8 @@ export default function AgentView() {
   const [clientTypingMap, setClientTypingMap] = useState({});
   const [processingMap, setProcessingMap] = useState({});
   const [liveSuggestionMap, setLiveSuggestionMap] = useState({});
-  const [liveClientMsgMap, setLiveClientMsgMap] = useState({});
+  const [livePendingMsgsMap, setLivePendingMsgsMap] = useState({});
+  const [openManualChunkId, setOpenManualChunkId] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const wsRef = useRef(null);
@@ -42,7 +63,7 @@ export default function AgentView() {
     }
   }, []);
 
-  const loadDetail = useCallback(async (sessionId) => {
+  const loadDetail = useCallback(async (sessionId, { syncDraft = false } = {}) => {
     if (!sessionId) return;
     try {
       const data = await api.getMessages(sessionId, 'agent');
@@ -53,8 +74,16 @@ export default function AgentView() {
         ps?.mensagem_sugerida ||
         ps?.resposta_sugerida ||
         '';
-      setDraft(pendingText);
-      setOriginalDraft(pendingText);
+      if (syncDraft || pendingText) {
+        setDraft(pendingText);
+        setOriginalDraft(pendingText);
+      }
+      if (Array.isArray(data?.pending_client_messages)) {
+        setLivePendingMsgsMap((prev) => ({
+          ...prev,
+          [sessionId]: data.pending_client_messages,
+        }));
+      }
     } catch {
       // ignora erro transitório
     }
@@ -65,7 +94,11 @@ export default function AgentView() {
   }, [loadSessions]);
 
   useEffect(() => {
-    if (activeId) loadDetail(activeId);
+    if (activeId) {
+      setDraft('');
+      setOriginalDraft('');
+      loadDetail(activeId, { syncDraft: true });
+    }
   }, [activeId, loadDetail]);
 
   useEffect(() => {
@@ -84,20 +117,42 @@ export default function AgentView() {
         } else if (type === 'copilot.suggestion_ready' && sid) {
           setProcessingMap((prev) => ({ ...prev, [sid]: false }));
           setLiveSuggestionMap((prev) => ({ ...prev, [sid]: data }));
+          if (Array.isArray(data.pending_client_messages)) {
+            setLivePendingMsgsMap((prev) => ({
+              ...prev,
+              [sid]: data.pending_client_messages,
+            }));
+          }
           loadSessions();
           if (activeIdRef.current === sid) {
             if (data.ai_suggested_text) {
               setDraft(data.ai_suggested_text);
               setOriginalDraft(data.ai_suggested_text);
             }
-            loadDetail(sid);
+            loadDetail(sid, { syncDraft: true });
           }
         } else if (type === 'copilot.error' && sid) {
           setProcessingMap((prev) => ({ ...prev, [sid]: false }));
         } else if (type === 'client.message_received' && sid) {
           setClientTypingMap((prev) => ({ ...prev, [sid]: false }));
           if (data?.content) {
-            setLiveClientMsgMap((prev) => ({ ...prev, [sid]: data.content }));
+            setLivePendingMsgsMap((prev) => {
+              const current = prev[sid] || [];
+              if (data.message_id && current.some((m) => m.message_id === data.message_id)) {
+                return prev;
+              }
+              return {
+                ...prev,
+                [sid]: [
+                  ...current,
+                  {
+                    message_id: data.message_id || `live-${Date.now()}`,
+                    content: data.content,
+                    created_at: data.created_at || new Date().toISOString(),
+                  },
+                ],
+              };
+            });
           }
           loadSessions();
           if (activeIdRef.current === sid) {
@@ -111,7 +166,8 @@ export default function AgentView() {
         ) {
           if (sid) {
             setClientTypingMap((prev) => ({ ...prev, [sid]: false }));
-            setLiveClientMsgMap((prev) => {
+            setProcessingMap((prev) => ({ ...prev, [sid]: false }));
+            setLivePendingMsgsMap((prev) => {
               const next = { ...prev };
               delete next[sid];
               return next;
@@ -119,7 +175,7 @@ export default function AgentView() {
           }
           loadSessions();
           if (activeIdRef.current === sid) {
-            loadDetail(sid);
+            loadDetail(sid, { syncDraft: true });
           }
         }
       } catch {
@@ -157,42 +213,74 @@ export default function AgentView() {
 
   const auditorReason =
     liveMeta?.auditoria?.analise_raciocinio ||
+    pending?.caixa_rastreabilidade?.auditoria?.analise_raciocinio ||
     pending?.auditoria_raciocinio ||
     'Aguardando análise do auditor para o turno atual.';
-  const ragChunk = liveMeta?.rag_contexto?.chunk_id || pending?.chunk_id || '—';
-  const cacheHit = liveMeta?.rag_contexto?.reutilizado_do_cache ?? false;
+  const ragChunk =
+    liveMeta?.rag_contexto?.chunk_id ||
+    pending?.caixa_rastreabilidade?.rag_contexto?.chunk_id ||
+    pending?.chunk_id ||
+    '—';
+  const cacheHit =
+    liveMeta?.rag_contexto?.reutilizado_do_cache ??
+    pending?.caixa_rastreabilidade?.rag_contexto?.reutilizado_do_cache ??
+    false;
   const escalationAlert = Boolean(
     liveMeta?.auditoria?.requer_escalonamento || pending?.alerta_escalonamento
   );
 
-  const pendingQuestion =
-    pending?.client_message ||
-    pending?.pergunta_cliente ||
-    (activeId ? liveClientMsgMap[activeId] : null);
+  const pendingMessages = isLocked
+    ? []
+    : mergePendingMessages(
+        detail?.messages || [],
+        detail?.pending_client_messages || [],
+        (activeId && livePendingMsgsMap[activeId]) || []
+      );
 
-  const handleConfirm = async (escalate = false) => {
+  const fallbackPendingQuestion =
+    pendingMessages.length === 0 && !isLocked
+      ? pending?.client_message || pending?.pergunta_cliente || null
+      : null;
+
+  const handleConfirmReply = async () => {
     if (!activeId || !pending?.suggestion_id || isLocked || busy) return;
     const text = draft.trim();
-    if (!escalate && !text) return;
+    if (!text) return;
 
     setBusy(true);
     sendTyping(false);
     try {
-      const humanAction = escalate
-        ? 'ESCALADA_N2'
-        : text === originalDraft.trim()
-        ? 'ACEITA_SEM_EDICAO'
-        : 'EDITADA';
+      const humanAction =
+        text === originalDraft.trim() ? 'ACEITA_SEM_EDICAO' : 'EDITADA';
 
       await api.confirmSuggestion(activeId, pending.suggestion_id, {
         human_action: humanAction,
-        human_final_text: escalate
-          ? 'Seu atendimento foi transferido para um especialista N2/N3 que dará continuidade por aqui.'
-          : text,
+        human_final_text: text,
         attendant_id: 'n1-agent',
       });
+      setDraft('');
+      setOriginalDraft('');
       await loadSessions();
-      await loadDetail(activeId);
+      await loadDetail(activeId, { syncDraft: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEscalate = async () => {
+    if (!activeId || isLocked || busy) return;
+    setBusy(true);
+    sendTyping(false);
+    try {
+      const customNotice = draft.trim();
+      await api.escalateSession(activeId, {
+        attendant_id: 'n1-agent',
+        message_to_client: customNotice || null,
+      });
+      setDraft('');
+      setOriginalDraft('');
+      await loadSessions();
+      await loadDetail(activeId, { syncDraft: true });
     } finally {
       setBusy(false);
     }
@@ -204,7 +292,7 @@ export default function AgentView() {
     try {
       await api.closeByAgent(activeId);
       await loadSessions();
-      await loadDetail(activeId);
+      await loadDetail(activeId, { syncDraft: true });
     } finally {
       setBusy(false);
     }
@@ -415,13 +503,35 @@ export default function AgentView() {
                 );
               })}
 
-              {pendingQuestion && (
+              {pendingMessages.length > 0 && (
+                <div className="flex flex-col items-start gap-sm max-w-prose">
+                  <span className="font-label text-label-sm text-light-primary uppercase">
+                    {pendingMessages.length > 1
+                      ? `Mensagens pendentes (${pendingMessages.length})`
+                      : 'Pergunta pendente'}
+                  </span>
+                  {pendingMessages.map((pm) => (
+                    <div key={pm.message_id} className="flex flex-col items-start gap-xs">
+                      {pm.created_at && (
+                        <span className="font-label text-label-sm text-light-outline tabular-nums">
+                          {activeSession.customer_name || 'Cliente'} · {formatTime(pm.created_at)}
+                        </span>
+                      )}
+                      <div className="rounded-md bg-slate-bubble text-on-slate-bubble px-lg py-md font-body text-body-md border border-light-primary whitespace-pre-wrap">
+                        {pm.content}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {fallbackPendingQuestion && (
                 <div className="flex flex-col items-start gap-xs max-w-prose">
                   <span className="font-label text-label-sm text-light-primary uppercase">
                     Pergunta pendente
                   </span>
-                  <div className="rounded-md bg-slate-bubble text-on-slate-bubble px-lg py-md font-body text-body-md border border-light-primary">
-                    {pendingQuestion}
+                  <div className="rounded-md bg-slate-bubble text-on-slate-bubble px-lg py-md font-body text-body-md border border-light-primary whitespace-pre-wrap">
+                    {fallbackPendingQuestion}
                   </div>
                 </div>
               )}
@@ -459,7 +569,9 @@ export default function AgentView() {
                     <div className="flex items-center gap-xs text-light-primary">
                       <span className="material-symbols-outlined text-body-md">auto_awesome</span>
                       <span className="font-label text-label-md">
-                        {pending ? 'AI Copilot Draft · Ready for review' : 'Aguardando mensagem do cliente'}
+                        {pending
+                          ? 'AI Copilot Draft · Ready for review'
+                          : 'Aguardando cliente · Pode escrever um aviso e escalar para N2 a qualquer momento'}
                       </span>
                     </div>
                   </div>
@@ -467,22 +579,27 @@ export default function AgentView() {
                   <textarea
                     rows={4}
                     value={draft}
-                    disabled={!pending}
+                    disabled={isLocked}
                     onChange={(e) => {
                       setDraft(e.target.value);
                       sendTyping(true);
                       clearTimeout(typingTimerRef.current);
                       typingTimerRef.current = setTimeout(() => sendTyping(false), 1800);
                     }}
-                    placeholder="O rascunho do Copiloto aparecerá aqui..."
+                    placeholder={
+                      pending
+                        ? 'Edite a resposta do Copiloto antes de enviar ou escalar...'
+                        : 'Escreva uma mensagem de aviso opcional e clique em Escalate to N2 (ou aguarde nova mensagem do cliente)...'
+                    }
                     className="w-full border-0 bg-transparent px-md py-md font-body text-body-md text-light-on-surface placeholder:text-light-outline focus:ring-0 resize-none disabled:opacity-50"
                   />
 
                   <div className="px-md py-sm border-t border-light-outline-variant flex items-center justify-end gap-sm">
                     <button
                       type="button"
-                      disabled={!pending || busy}
-                      onClick={() => handleConfirm(true)}
+                      disabled={isLocked || busy}
+                      onClick={handleEscalate}
+                      title="Envia a mensagem acima (ou o aviso padrão) e transfere para o Especialista N2/N3"
                       className="inline-flex items-center gap-xs px-lg py-sm rounded bg-light-surface border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container disabled:opacity-40 font-label text-label-lg transition-colors"
                     >
                       <span className="material-symbols-outlined text-headline-md text-warning">
@@ -494,7 +611,7 @@ export default function AgentView() {
                     <button
                       type="button"
                       disabled={!pending || !draft.trim() || busy}
-                      onClick={() => handleConfirm(false)}
+                      onClick={handleConfirmReply}
                       className="inline-flex items-center gap-xs px-lg py-sm rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-40 font-label text-label-lg transition-colors"
                     >
                       <span className="material-symbols-outlined text-headline-md">send</span>
@@ -571,11 +688,23 @@ export default function AgentView() {
                     {detail?.categoria_atual || activeSession?.categoria_atual || '—'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-sm">
                   <span className="font-body text-body-sm text-light-on-surface-variant">RAG Chunk ID</span>
-                  <span className="px-sm py-xs rounded-sm bg-light-tertiary-container text-light-on-tertiary-container font-mono text-mono-sm">
-                    {ragChunk}
-                  </span>
+                  {ragChunk && ragChunk.startsWith('MAN-') ? (
+                    <button
+                      type="button"
+                      onClick={() => setOpenManualChunkId(ragChunk)}
+                      title="Abrir manual operacional"
+                      className="inline-flex items-center gap-xs px-sm py-xs rounded-sm bg-light-tertiary-container text-light-on-tertiary-container hover:opacity-80 font-mono text-mono-sm cursor-pointer transition-opacity"
+                    >
+                      {ragChunk}
+                      <span className="material-symbols-outlined text-label-md">open_in_new</span>
+                    </button>
+                  ) : (
+                    <span className="px-sm py-xs rounded-sm bg-light-tertiary-container text-light-on-tertiary-container font-mono text-mono-sm">
+                      {ragChunk}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="font-body text-body-sm text-light-on-surface-variant">
@@ -636,6 +765,8 @@ export default function AgentView() {
           </div>
         )}
       </aside>
+
+      <ManualModal chunkId={openManualChunkId} onClose={() => setOpenManualChunkId(null)} />
     </div>
   );
 }

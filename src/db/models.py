@@ -28,6 +28,7 @@ class ChatSessionDB(Base):
     chunks_em_cache: Mapped[Optional[list[dict[str, Any]]]] = mapped_column(JSONB, nullable=True)
     topic_contexts: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     pending_suggestion: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    pending_client_messages: Mapped[Optional[list[dict[str, Any]]]] = mapped_column(JSONB, nullable=True)
     handoff_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, DEFAULT_TENANT, formatTime, getInitials } from '../services/api';
+import ManualModal from './ManualModal';
 
 export default function SpecialistView() {
   const [queue, setQueue] = useState([]);
@@ -7,6 +8,7 @@ export default function SpecialistView() {
   const [dossier, setDossier] = useState(null);
   const [reply, setReply] = useState('');
   const [clientTyping, setClientTyping] = useState(false);
+  const [openManualChunkId, setOpenManualChunkId] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const wsRef = useRef(null);
@@ -401,13 +403,25 @@ export default function SpecialistView() {
                     {dossier.categoria_atual || '—'}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex items-center justify-between gap-sm">
                   <span className="font-body text-body-sm text-light-on-surface-variant">
                     Manual Chunk ID
                   </span>
-                  <span className="px-sm py-xs rounded-sm bg-light-tertiary-container text-light-on-tertiary-container font-mono text-mono-sm">
-                    {dossier.last_chunk_id || '—'}
-                  </span>
+                  {dossier.last_chunk_id && dossier.last_chunk_id.startsWith('MAN-') ? (
+                    <button
+                      type="button"
+                      onClick={() => setOpenManualChunkId(dossier.last_chunk_id)}
+                      title="Abrir manual operacional"
+                      className="inline-flex items-center gap-xs px-sm py-xs rounded-sm bg-light-tertiary-container text-light-on-tertiary-container hover:opacity-80 font-mono text-mono-sm cursor-pointer transition-opacity"
+                    >
+                      {dossier.last_chunk_id}
+                      <span className="material-symbols-outlined text-label-md">open_in_new</span>
+                    </button>
+                  ) : (
+                    <span className="px-sm py-xs rounded-sm bg-light-tertiary-container text-light-on-tertiary-container font-mono text-mono-sm">
+                      {dossier.last_chunk_id || '—'}
+                    </span>
+                  )}
                 </div>
               </div>
             </article>
@@ -429,6 +443,8 @@ export default function SpecialistView() {
           </div>
         )}
       </aside>
+
+      <ManualModal chunkId={openManualChunkId} onClose={() => setOpenManualChunkId(null)} />
     </div>
   );
 }

@@ -39,17 +39,23 @@ export default function ClientView() {
         } else if (type === 'session.escalated') {
           setStatus('ESCALADA_N2');
           setTypingLabel('');
-          if (data.system_notice) {
-            setMessages((prev) => [
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            const alreadySentAsBubble =
+              data.system_notice && last?.content?.trim() === data.system_notice.trim();
+            const noticeText = alreadySentAsBubble
+              ? 'Atendimento transferido para um Especialista N2.'
+              : data.system_notice || 'Atendimento transferido para um Especialista N2.';
+            return [
               ...prev,
               {
                 message_id: `sys-${Date.now()}`,
                 sender_role: 'SYSTEM',
-                content: data.system_notice,
+                content: noticeText,
                 created_at: new Date().toISOString(),
               },
-            ]);
-          }
+            ];
+          });
         } else if (type === 'session.closed') {
           setStatus('ENCERRADA');
           setTypingLabel('');
