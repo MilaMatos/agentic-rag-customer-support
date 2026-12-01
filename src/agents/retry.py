@@ -25,7 +25,13 @@ def aguardar_conexao(
 
 def _eh_erro_conexao(exc: Exception) -> bool:
     msg = str(exc).lower()
-    return isinstance(exc, ConnectionError) or "connection" in msg or "name resolution" in msg
+    return (
+        isinstance(exc, (ConnectionError, TimeoutError))
+        or "connection" in msg
+        or "name resolution" in msg
+        or "timed out" in msg
+        or "timeout" in msg
+    )
 
 
 def _kickoff_com_retry(crew, max_tentativas: int = 2, espera_s: float = 2.0):
@@ -50,8 +56,9 @@ def executar_crew_com_retry(
     espera_s: float = 2.0,
     fallback_llm=None,
 ):
+    tentativas_primario = 1 if fallback_llm is not None else max_tentativas
     try:
-        return _kickoff_com_retry(crew, max_tentativas=max_tentativas, espera_s=espera_s)
+        return _kickoff_com_retry(crew, max_tentativas=tentativas_primario, espera_s=espera_s)
     except (ValueError, TypeError, KeyError):
         raise
     except Exception as exc:
@@ -61,4 +68,4 @@ def executar_crew_com_retry(
         print(f"   [FALLBACK] Acionando modelo reserva após {type(exc).__name__}", flush=True)
         for agent in crew.agents:
             agent.llm = fallback_llm
-        return _kickoff_com_retry(crew, max_tentativas=1, espera_s=espera_s)
+        return _kickoff_com_retry(crew, max_tentativas=2, espera_s=espera_s)
