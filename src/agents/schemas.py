@@ -1,9 +1,15 @@
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
+IntentType = Literal["SUPORTE_VALIDO", "SAUDACAO_OU_VAGO", "FORA_DO_DOMINIO"]
+
 
 class TicketClassification(BaseModel):
     """Contrato de saída do Agente 1 (Classificador)"""
+    intent_type: IntentType = Field(
+        default="SUPORTE_VALIDO",
+        description="SUPORTE_VALIDO, SAUDACAO_OU_VAGO ou FORA_DO_DOMINIO",
+    )
     category: Literal["Technical", "Billing", "Account", "Fraud", "General Inquiry"] = Field(
         description="Technical, Billing, Account, Fraud ou General Inquiry"
     )
@@ -21,11 +27,11 @@ class TicketClassification(BaseModel):
     )
     is_followup: bool = Field(
         default=False,
-        description="True se a mensagem atual for continuação/dúvida sobre o mesmo problema do turno anterior.",
+        description="True se a mensagem atual continuar o mesmo problema do turno anterior.",
     )
     search_query: str = Field(
         default="",
-        description="Query limpa e completa otimizada para busca vetorial no PGVector.",
+        description="Query limpa e completa para busca vetorial no PGVector.",
     )
 
 

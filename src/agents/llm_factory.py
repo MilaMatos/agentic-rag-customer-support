@@ -15,7 +15,7 @@ class LLMConfig:
     model: str
     temperature: float = 0.0
     max_tokens: int = 1500
-    timeout: int = 45
+    timeout: int = 40
     context_window_size: int = 32768
     enable_thinking: Optional[bool] = None
     extra_body: dict[str, Any] = field(default_factory=dict)
@@ -30,36 +30,43 @@ class LLMConfig:
         }
 
 
-# Perfis padrão adaptados às características de cada modelo na NIM
 MODEL_DEFAULTS: dict[str, dict[str, Any]] = {
-    "nvidia/nemotron-3.5-bolt-e4b": {"max_tokens": 1024, "timeout": 30},
-    "poolside/laguna-xs-2.1": {"max_tokens": 1024, "timeout": 30},
-    "minimaxai/minimax-m3.1-flash": {"max_tokens": 1500, "timeout": 40},
-    "nvidia/ising-calibration-1.5-31b": {"max_tokens": 1500, "timeout": 45},
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {"max_tokens": 2048, "timeout": 45},
-    "nvidia/nemotron-3.5-lightning-30b-a3b": {"max_tokens": 2048, "timeout": 45},
-    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"max_tokens": 2048, "timeout": 60},
-    "nvidia/nemotron-3-ultra-550b-a55b": {"max_tokens": 2048, "timeout": 75},
-    "moonshotai/kimi-k3.1-pro": {"max_tokens": 2048, "timeout": 90},
-    "mistralai/mistral-large-4-1t-a52b": {"max_tokens": 2048, "timeout": 120},
-    "z-ai/glm-5.3-flash": {"max_tokens": 2048, "timeout": 90},
+    "nvidia/nemotron-3.5-bolt-e4b": {"max_tokens": 1024, "timeout": 15},
+    "nvidia/nemotron-3.5-lightning-30b-a3b": {"max_tokens": 2048, "timeout": 20},
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"max_tokens": 2048, "timeout": 25},
+    "nvidia/nemotron-3-ultra-550b-a55b": {"max_tokens": 2048, "timeout": 25},
+}
+
+DEFAULT_AGENT_MODELS: dict[str, dict[str, dict[str, Any]]] = {
+    "classifier": {
+        "primary": {"model": "nvidia/nemotron-3-ultra-550b-a55b", "enable_thinking": False},
+        "fallback": {"model": "nvidia/nemotron-3.5-lightning-30b-a3b", "enable_thinking": False},
+    },
+    "redactor": {
+        "primary": {"model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "enable_thinking": False},
+        "fallback": {"model": "nvidia/nemotron-3.5-lightning-30b-a3b", "enable_thinking": False},
+    },
+    "auditor": {
+        "primary": {"model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "enable_thinking": False},
+        "fallback": {"model": "nvidia/nemotron-3-ultra-550b-a55b", "enable_thinking": False},
+    },
+    "summarizer": {
+        "primary": {"model": "nvidia/nemotron-3.5-bolt-e4b", "enable_thinking": False},
+        "fallback": {"model": "nvidia/nemotron-3.5-lightning-30b-a3b", "enable_thinking": False},
+    },
 }
 
 
 def resolver_config(spec: str | LLMConfig | dict[str, Any], **overrides: Any) -> LLMConfig:
     if isinstance(spec, LLMConfig):
-        base = {**spec.__dict__, **overrides}
-        return LLMConfig(**base)
+        return LLMConfig(**{**spec.__dict__, **overrides})
 
     if isinstance(spec, dict):
-        model = spec["model"]
-        defaults = MODEL_DEFAULTS.get(model, {})
-        merged = {**defaults, **spec, **overrides}
-        return LLMConfig(**merged)
+        defaults = MODEL_DEFAULTS.get(spec["model"], {})
+        return LLMConfig(**{**defaults, **spec, **overrides})
 
     defaults = MODEL_DEFAULTS.get(spec, {})
-    merged = {"model": spec, **defaults, **overrides}
-    return LLMConfig(**merged)
+    return LLMConfig(**{"model": spec, **defaults, **overrides})
 
 
 def criar_llm(spec: str | LLMConfig | dict[str, Any], **overrides: Any) -> LLM:
@@ -81,9 +88,27 @@ def criar_llm(spec: str | LLMConfig | dict[str, Any], **overrides: Any) -> LLM:
         "temperature": cfg.temperature,
         "max_tokens": cfg.max_tokens,
         "timeout": cfg.timeout,
+        "max_retries": 0,
         "context_window_size": cfg.context_window_size,
     }
     if extra:
         kwargs["extra_body"] = extra
 
     return LLM(**kwargs)
+
+
+def criar_llms_agente(
+    role: str,
+    override_spec: Optional[str | LLMConfig | dict[str, Any]] = None,
+    **overrides: Any,
+) -> tuple[LLM, Optional[LLM]]:
+    cfg = DEFAULT_AGENT_MODELS[role]
+    primary_spec = override_spec if override_spec is not None else cfg["primary"]
+    fallback_spec = cfg["fallback"]
+
+    llm_primary = criar_llm(primary_spec, **overrides)
+    if resolver_config(primary_spec).model == resolver_config(fallback_spec).model:
+        return llm_primary, None
+
+    llm_fallback = criar_llm(fallback_spec, **overrides)
+    return llm_primary, llm_fallback
