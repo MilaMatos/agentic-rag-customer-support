@@ -14,6 +14,7 @@ from src.agents.schemas import (
     TicketClassification,
     VereditoAuditorSchema,
 )
+from src.api import routes
 from src.api.dependencies import get_pipeline, get_session_repo
 from src.api.main import app
 from src.api.routes import check_db_ready
@@ -23,6 +24,7 @@ class _FakeAPIRepo:
     def __init__(self):
         self.sessoes: dict[tuple[str, str], dict] = {}
         self.mensagens: dict[tuple[str, str], list[dict]] = {}
+        self.pending_messages: dict[tuple[str, str], list[dict]] = {}
 
     def obter_ou_criar_sessao(
         self,
@@ -51,6 +53,7 @@ class _FakeAPIRepo:
                 "escalated_at": None,
             }
             self.mensagens[chave] = []
+            self.pending_messages[chave] = []
         return SimpleNamespace(**self.sessoes[chave])
 
     def listar_sessoes(self, tenant_id: str = "default", status=None, limite: int = 50):
@@ -78,6 +81,7 @@ class _FakeAPIRepo:
         dados["pending_suggestion"] = self.sessoes[chave]["pending_suggestion"]
         dados["auditor_escalation_reason"] = self.sessoes[chave]["auditor_escalation_reason"]
         dados["mensagens"] = list(self.mensagens[chave])
+        dados["pending_client_messages"] = list(self.pending_messages.get(chave, []))
         return dados
 
     def encerrar_sessao(self, session_id: str, tenant_id: str = "default"):
@@ -85,6 +89,31 @@ class _FakeAPIRepo:
         if chave in self.sessoes:
             self.sessoes[chave]["status"] = "ENCERRADA"
             self.sessoes[chave]["pending_suggestion"] = None
+            self.pending_messages[chave] = []
+
+    def adicionar_mensagem_pendente(
+        self,
+        session_id: str,
+        tenant_id: str,
+        message_id: str,
+        content: str,
+        created_at: str,
+    ) -> None:
+        chave = (tenant_id, session_id)
+        self.pending_messages.setdefault(chave, []).append(
+            {
+                "message_id": message_id,
+                "content": content,
+                "created_at": created_at,
+            }
+        )
+
+    def obter_mensagens_pendentes(
+        self,
+        session_id: str,
+        tenant_id: str,
+    ) -> list[dict]:
+        return list(self.pending_messages.get((tenant_id, session_id), []))
 
     @staticmethod
     def _serializar(s: dict) -> dict:
@@ -103,6 +132,7 @@ class _FakeAPIRepo:
             "updated_at": s["updated_at"].isoformat(),
             "escalated_at": s["escalated_at"].isoformat() if s["escalated_at"] else None,
         }
+
 
 class _FakeAPIPipeline:
     def __init__(self, repo: _FakeAPIRepo):
@@ -171,9 +201,11 @@ class _FakeAPIPipeline:
         if confirmacao.suggestion_id not in self.sugestoes:
             raise KeyError("Sugestão não encontrada.")
         sug = self.sugestoes.pop(confirmacao.suggestion_id)
-        sess = self.repo.sessoes[(tenant_id, session_id)]
+        chave = (tenant_id, session_id)
+        sess = self.repo.sessoes[chave]
         sess["pending_suggestion"] = None
         sess["turno_global"] += 1
+        self.repo.pending_messages[chave] = []
 
         is_esc = confirmacao.acao_humana == "ESCALADA_N2"
         handoff = "- Problema: Travamento persistente.\n- Ação: Encaminhado para N2." if is_esc else None
@@ -182,7 +214,7 @@ class _FakeAPIPipeline:
             sess["handoff_summary"] = handoff
             sess["escalated_at"] = datetime.now(timezone.utc)
 
-        self.repo.mensagens[(tenant_id, session_id)].extend([
+        self.repo.mensagens[chave].extend([
             {
                 "message_id": "MSG-C1",
                 "turn_number": sess["turno_global"],
@@ -215,12 +247,14 @@ class _FakeAPIPipeline:
             status_sessao=sess["status"],
             handoff_summary=handoff,
         )
+
     def encerrar_sessao_db(self, session_id: str, tenant_id: str = "default") -> None:
         self.repo.encerrar_sessao(session_id=session_id, tenant_id=tenant_id)
 
 
 @pytest.fixture
-def api_client():
+def api_client(monkeypatch):
+    monkeypatch.setattr(routes, "COPILOT_DEBOUNCE_SECONDS", 0.0)
     repo = _FakeAPIRepo()
     pipeline = _FakeAPIPipeline(repo)
 
@@ -248,17 +282,14 @@ def test_isolamento_tenant_e_privacidade_view_client(api_client: TestClient):
     headers_a = {"X-Tenant-ID": "tenant-alpha"}
     headers_b = {"X-Tenant-ID": "tenant-beta"}
 
-    # Cria sessão no tenant Alpha
     r_create = api_client.post("/api/v1/sessions", json={"customer_name": "João"}, headers=headers_a)
     assert r_create.status_code == 201
     sid = r_create.json()["session_id"]
 
-    # Tenant Beta não enxerga sessão do Alpha
     r_beta = api_client.get(f"/api/v1/sessions/{sid}/messages?view=agent", headers=headers_b)
     assert r_beta.status_code == 404
     assert r_beta.json()["error_code"] == "SESSION_NOT_FOUND"
 
-    # Envia mensagem -> gera sugestão pendente
     r_msg = api_client.post(
         f"/api/v1/sessions/{sid}/messages",
         json={"content": "Meu painel travou."},
@@ -266,12 +297,10 @@ def test_isolamento_tenant_e_privacidade_view_client(api_client: TestClient):
     )
     assert r_msg.status_code == 202
 
-    # view=client NUNCA recebe pending_suggestion nem metadados internos
     r_client = api_client.get(f"/api/v1/sessions/{sid}/messages?view=client", headers=headers_a).json()
     assert r_client["pending_suggestion"] is None
     assert r_client["categoria_atual"] is None
 
-    # view=agent recebe pending_suggestion
     r_agent = api_client.get(f"/api/v1/sessions/{sid}/messages?view=agent", headers=headers_a).json()
     assert r_agent["pending_suggestion"] is not None
     assert r_agent["pending_suggestion"]["suggestion_id"] == "SUG-API-001"
