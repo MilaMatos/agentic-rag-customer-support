@@ -32,7 +32,7 @@ from src.rag.retriever import NexusRetriever
 logger = logging.getLogger(__name__)
 
 MAX_TENTATIVAS_CORRECAO = 1
-MIN_SIMILARITY = 0.30
+MIN_SIMILARITY = 0.40
 INTENCOES_SEM_RAG = {"SAUDACAO_OU_VAGO", "FORA_DO_DOMINIO"}
 
 

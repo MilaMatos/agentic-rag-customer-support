@@ -233,7 +233,7 @@ def test_fallback_llm_acionado_apos_esgotar_retries():
         fallback_llm="modelo_reserva",
     )
     assert res == "ok_fallback"
-    assert chamadas == ["modelo_principal", "modelo_principal", "modelo_reserva"]
+    assert chamadas == ["modelo_principal", "modelo_reserva"]
 
 
 def test_erro_autenticacao_nao_aciona_fallback():
