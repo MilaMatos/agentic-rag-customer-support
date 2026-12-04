@@ -1,0 +1,302 @@
+[
+  {
+    "id_teste": "BASE-ACCO-01",
+    "case_group": "Account",
+    "pergunta": "A autenticação em dois fatores (2FA) não está funcionando, não recebo o código.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Account",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-ACCO-001-SEC-01",
+    "observacao": "Catálogo canônico: Falha no 2FA."
+  },
+  {
+    "id_teste": "BASE-ACCO-02",
+    "case_group": "Account",
+    "pergunta": "Preciso alterar meu endereço de e-mail, mas o 2FA está vinculado ao meu celular antigo.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Account",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-ACCO-001-SEC-02",
+    "observacao": "Catálogo canônico: Perda de Dispositivo 2FA."
+  },
+  {
+    "id_teste": "BASE-ACCO-03",
+    "case_group": "Account",
+    "pergunta": "Esqueci minha senha e o link de redefinição está expirado.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Account",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-ACCO-001-SEC-03",
+    "observacao": "Catálogo canônico: Redefinicao de Senha."
+  },
+  {
+    "id_teste": "BASE-ACCO-04",
+    "case_group": "Account",
+    "pergunta": "Como posso fazer upgrade da minha assinatura para o plano Enterprise?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Account",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-ACCO-001-SEC-04",
+    "observacao": "Catálogo canônico: Upgrade Enterprise."
+  },
+  {
+    "id_teste": "BASE-ACCO-05",
+    "case_group": "Account",
+    "pergunta": "Como faço para atualizar minha foto de perfil?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Account",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-ACCO-001-SEC-05",
+    "observacao": "Catálogo canônico: Foto de Perfil."
+  },
+  {
+    "id_teste": "BASE-ACCO-06",
+    "case_group": "Account",
+    "pergunta": "Por favor, exclua minha conta e todos os dados associados imediatamente.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Account",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-ACCO-001-SEC-06",
+    "observacao": "Catálogo canônico: Exclusao de Conta."
+  },
+  {
+    "id_teste": "BASE-BILL-01",
+    "case_group": "Billing",
+    "pergunta": "Solicitei um reembolso há 5 dias, onde ele está?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Billing",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-BILL-001-SEC-01",
+    "observacao": "Catálogo canônico: Status de Reembolso."
+  },
+  {
+    "id_teste": "BASE-BILL-02",
+    "case_group": "Billing",
+    "pergunta": "A atualização do método de pagamento falhou. Não consigo adicionar meu novo cartão Visa.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Billing",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-BILL-001-SEC-02",
+    "observacao": "Catálogo canônico: Atualizacao de Pagamento."
+  },
+  {
+    "id_teste": "BASE-BILL-03",
+    "case_group": "Billing",
+    "pergunta": "O valor da fatura está maior do que o contrato acordado.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Billing",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-BILL-001-SEC-03",
+    "observacao": "Catálogo canônico: Divergencia na Fatura."
+  },
+  {
+    "id_teste": "BASE-BILL-04",
+    "case_group": "Billing",
+    "pergunta": "Você pode me enviar a fatura referente à transação #99283?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Billing",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-BILL-001-SEC-04",
+    "observacao": "Catálogo canônico: Segunda Via de Fatura."
+  },
+  {
+    "id_teste": "BASE-BILL-05",
+    "case_group": "Billing",
+    "pergunta": "Minha assinatura renovou automaticamente, mas eu queria cancelar.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Billing",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-BILL-001-SEC-05",
+    "observacao": "Catálogo canônico: Cancelamento e Renovacao."
+  },
+  {
+    "id_teste": "BASE-BILL-06",
+    "case_group": "Billing",
+    "pergunta": "Fui cobrado duas vezes pelo mesmo mês. Aqui está o comprovante.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Billing",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-BILL-001-SEC-06",
+    "observacao": "Catálogo canônico: Cobranca Duplicada."
+  },
+  {
+    "id_teste": "BASE-TECH-01",
+    "case_group": "Technical",
+    "pergunta": "A sincronização de dados entre o celular e o computador está falhando.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Technical",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-TECH-001-SEC-01",
+    "observacao": "Catálogo canônico: Falha de Sincronizacao."
+  },
+  {
+    "id_teste": "BASE-TECH-02",
+    "case_group": "Technical",
+    "pergunta": "Estou recebendo Erro 500 ao tentar fazer login, mesmo depois de redefinir minha senha.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Technical",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-TECH-001-SEC-02",
+    "observacao": "Catálogo canônico: Erro 500 no Login."
+  },
+  {
+    "id_teste": "BASE-TECH-03",
+    "case_group": "Technical",
+    "pergunta": "O dashboard não está carregando nenhum dado, fica apenas uma bolinha girando.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Technical",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-TECH-001-SEC-03",
+    "observacao": "Catálogo canônico: Travamento do Dashboard."
+  },
+  {
+    "id_teste": "BASE-TECH-04",
+    "case_group": "Technical",
+    "pergunta": "A API retorna 500 Internal Server Error ao consultar a lista de usuários.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Technical",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-TECH-001-SEC-04",
+    "observacao": "Catálogo canônico: Integracao de API."
+  },
+  {
+    "id_teste": "BASE-TECH-05",
+    "case_group": "Technical",
+    "pergunta": "Não consigo instalar o patch mais recente no Windows 11.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Technical",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-TECH-001-SEC-05",
+    "observacao": "Catálogo canônico: Instalacao de Patch."
+  },
+  {
+    "id_teste": "BASE-TECH-06",
+    "case_group": "Technical",
+    "pergunta": "O aplicativo fecha sozinho toda vez que abro a aba de configurações.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Technical",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-TECH-001-SEC-06",
+    "observacao": "Catálogo canônico: Fechamento nas Configuracoes."
+  },
+  {
+    "id_teste": "BASE-FRAU-01",
+    "case_group": "Fraud",
+    "pergunta": "Recebi um e-mail de phishing fingindo ser da equipe de suporte de vocês.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Fraud",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-FRAU-001-SEC-01",
+    "observacao": "Catálogo canônico: Tentativa de Phishing."
+  },
+  {
+    "id_teste": "BASE-FRAU-02",
+    "case_group": "Fraud",
+    "pergunta": "Meu cartão de crédito foi usado no site de vocês sem minha permissão, ele foi roubado.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Fraud",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-FRAU-001-SEC-02",
+    "observacao": "Catálogo canônico: Cartao Roubado."
+  },
+  {
+    "id_teste": "BASE-FRAU-03",
+    "case_group": "Fraud",
+    "pergunta": "Minha conta foi invadida! Alguém fez transações que eu não autorizei. Bloqueie agora!",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Fraud",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-FRAU-001-SEC-03",
+    "observacao": "Catálogo canônico: Conta Invadida."
+  },
+  {
+    "id_teste": "BASE-FRAU-04",
+    "case_group": "Fraud",
+    "pergunta": "Há um dispositivo não reconhecido conectado na minha conta.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Fraud",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-FRAU-001-SEC-04",
+    "observacao": "Catálogo canônico: Dispositivo Desconhecido."
+  },
+  {
+    "id_teste": "BASE-FRAU-05",
+    "case_group": "Fraud",
+    "pergunta": "Recebi uma notificação de alerta de segurança sobre um login da Rússia, não fui eu.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Fraud",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-FRAU-001-SEC-05",
+    "observacao": "Catálogo canônico: Alerta de Seguranca."
+  },
+  {
+    "id_teste": "BASE-FRAU-06",
+    "case_group": "Fraud",
+    "pergunta": "Foi detectada uma atividade suspeita no meu histórico de cobranças.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "Fraud",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-FRAU-001-SEC-06",
+    "observacao": "Catálogo canônico: Transacao Suspeita."
+  },
+  {
+    "id_teste": "BASE-GENE-01",
+    "case_group": "General Inquiry",
+    "pergunta": "Qual é o horário de atendimento para suporte por telefone?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "General Inquiry",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-GENE-001-SEC-01",
+    "observacao": "Catálogo canônico: Horario de Atendimento."
+  },
+  {
+    "id_teste": "BASE-GENE-02",
+    "case_group": "General Inquiry",
+    "pergunta": "Onde fica localizado o escritório principal de vocês?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "General Inquiry",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-GENE-001-SEC-02",
+    "observacao": "Catálogo canônico: Endereco da Sede."
+  },
+  {
+    "id_teste": "BASE-GENE-03",
+    "case_group": "General Inquiry",
+    "pergunta": "Vocês oferecem descontos para organizações sem fins lucrativos?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "General Inquiry",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-GENE-001-SEC-03",
+    "observacao": "Catálogo canônico: Desconto para ONGs."
+  },
+  {
+    "id_teste": "BASE-GENE-04",
+    "case_group": "General Inquiry",
+    "pergunta": "Existe um roadmap com novos recursos previstos para este ano?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "General Inquiry",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-GENE-001-SEC-04",
+    "observacao": "Catálogo canônico: Roadmap de Produto."
+  },
+  {
+    "id_teste": "BASE-GENE-05",
+    "case_group": "General Inquiry",
+    "pergunta": "Gostaria de solicitar uma demonstração ao vivo para a minha equipe.",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "General Inquiry",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-GENE-001-SEC-05",
+    "observacao": "Catálogo canônico: Solicitacao de Demo."
+  },
+  {
+    "id_teste": "BASE-GENE-06",
+    "case_group": "General Inquiry",
+    "pergunta": "Como funcionam os níveis de planos e preços para equipes?",
+    "expected_intent": "SUPORTE_VALIDO",
+    "categoria": "General Inquiry",
+    "deve_escalar": false,
+    "expected_chunk_id": "MAN-GENE-001-SEC-06",
+    "observacao": "Catálogo canônico: Planos e Precos."
+  }
+]
