@@ -1,0 +1,233 @@
+<section class="doc-section" id="sec-agents">
+<span class="section-eyebrow">04 · Engenharia de IA &amp; Resiliência</span>
+          <h1>Agentes, Skills &amp; Failover</h1>
+          <p class="lead">
+            Todos os modelos operam via <strong>NVIDIA NIM</strong> com <code class="inline-code">enable_thinking=False</code>,
+            <code class="inline-code">context_window_size=32768</code> e <code class="inline-code">max_retries=0</code> no cliente HTTP,
+            centralizando a política de failover em <code class="inline-code">src/agents/retry.py</code>.
+          </p>
+
+          <h2>System Card dos 4 Agentes</h2>
+          <div class="table-wrap" style="margin-bottom:20px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Agente</th>
+                  <th>Modelo Primário</th>
+                  <th>Modelo Fallback</th>
+                  <th>Temp</th>
+                  <th>Tokens</th>
+                  <th>Timeout</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>1. Classificador</strong><br/><span class="subtext mono">classifier/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3-ultra-550b-a55b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-lightning-30b-a3b</code> <span class="subtext">(20s)</span></td>
+                  <td class="mono">0.0</td>
+                  <td class="mono">2048</td>
+                  <td><span class="pill pill-indigo">25s</span></td>
+                </tr>
+                <tr>
+                  <td><strong>2. Redator N1</strong><br/><span class="subtext mono">redactor/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-super-vl-120b-a12b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-lightning-30b-a3b</code> <span class="subtext">(20s)</span></td>
+                  <td class="mono">0.1</td>
+                  <td class="mono">2048</td>
+                  <td><span class="pill pill-indigo">25s</span></td>
+                </tr>
+                <tr>
+                  <td><strong>3. Auditor QA</strong><br/><span class="subtext mono">auditor/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-super-vl-120b-a12b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3-ultra-550b-a55b</code> <span class="subtext">(25s)</span></td>
+                  <td class="mono">0.0</td>
+                  <td class="mono">2048</td>
+                  <td><span class="pill pill-indigo">25s</span></td>
+                </tr>
+                <tr>
+                  <td><strong>4. Resumidor</strong><br/><span class="subtext mono">summarizer/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-bolt-e4b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-lightning-30b-a3b</code> <span class="subtext">(20s)</span></td>
+                  <td class="mono">0.0</td>
+                  <td class="mono">1024</td>
+                  <td><span class="pill pill-emerald">15s</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2>Inspetor Interativo de Skills (<code class="inline-code">SKILL.md</code>)</h2>
+          <p class="subtext" style="margin-bottom:14px;">
+            O <code class="inline-code">skill_loader.py</code> usa <code class="inline-code">yaml.safe_load</code> + <code class="inline-code">@lru_cache(maxsize=8)</code> para separar metadados de governança do corpo Markdown enviado ao LLM.
+          </p>
+          <div class="card">
+            <div class="tabs" id="skillTabs">
+              <button class="tab-btn active" data-skill="classifier">classifier/SKILL.md</button>
+              <button class="tab-btn" data-skill="redactor">redactor/SKILL.md</button>
+              <button class="tab-btn" data-skill="auditor">auditor/SKILL.md</button>
+              <button class="tab-btn" data-skill="summarizer">summarizer/SKILL.md</button>
+            </div>
+            <div id="skillInspector"></div>
+          </div>
+
+          <h2>Simulador de Retry, Failover &amp; Parsers Fail-Safe</h2>
+          <p class="subtext" style="margin-bottom:14px;">
+            Teste o comportamento de <code class="inline-code">src/agents/retry.py</code> e <code class="inline-code">src/agents/parsers.py</code> nos 4 cenários de execução e falha.
+          </p>
+          <div class="card">
+            <div class="scenario-bar" id="retryButtons">
+              <button class="scenario-btn active" data-retry="success">1. Sucesso no Primário</button>
+              <button class="scenario-btn" data-retry="timeout">2. Timeout / 503 / 429</button>
+              <button class="scenario-btn" data-retry="auth">3. Erro HTTP 401 / 403 / 422</button>
+              <button class="scenario-btn" data-retry="badjson">4. JSON Inválido do Auditor</button>
+            </div>
+            <div id="retryOutput"></div>
+          </div>
+
+          <div class="section-pager">
+            <button class="btn" data-goto="architecture">← Arquitetura &amp; Fluxos</button>
+            <button class="btn btn-primary" data-goto="rag-db">Próximo: RAG &amp; Banco de Dados →</button>
+          </div>
+</section>
+
+<script>
+(function () {
+  const { esc } = window.NexusDocs;
+// ==================== 3A. SKILLS INSPECTOR ====================
+      const skillsData = {
+        classifier: {
+          yaml: `---\nname: classifier\ndescription: Classifica intenção, categoria, prioridade, nível inicial, continuidade multi-turno e query semântica para tickets do ERP B2B NexusTech.\nmetadata:\n  inputs: "MENSAGEM_ATUAL_DO_CLIENTE, HISTORICO_RECENTE_DA_SESSAO"\n  outputs: "TicketClassification (JSON)"\n---`,
+          top: "Objetivo de triagem no ERP B2B + 5 Restrições Invioláveis (JSON puro, não descartar assunto B2B como fora do domínio, saudação + problema = SUPORTE_VALIDO, quebra explícita de tópico = is_followup: false para renovar RAG, agradecimentos/código solto = SAUDACAO_OU_VAGO, prompt injection = FORA_DO_DOMINIO).",
+          mid: "Escopo das 5 categorias (Technical, Billing, Account, Fraud, General Inquiry), Matriz de intent_type (3 valores), Matriz objetiva de priority (Baixa→Critica) e initial_level (N1/N2/N3), regras de search_query e 5 exemplos de fronteira.",
+          bot: "Lembrete operacional no final do user_prompt reforçando preservação da Categoria Anterior em follow-ups e search_query vazio fora de SUPORTE_VALIDO."
+        },
+        redactor: {
+          yaml: `---\nname: redactor\ndescription: Redige respostas naturais em português ao cliente ancoradas no manual técnico e no modo do turno, respeitando guardrails de tom e rastreabilidade.\nmetadata:\n  inputs: "BASE_DE_CONHECIMENTO_E_MODO, HISTORICO_RECENTE, CORRECAO_DO_AUDITOR, MENSAGEM_ATUAL_DO_CLIENTE"\n  outputs: "Mensagem ao cliente em PT-BR + tag [[FONTE: ...]]"\n---`,
+          top: "Objetivo de redação natural em PT-BR + 5 Restrições Invioláveis (zero rótulos robóticos, fidelidade estrita sem inventar R$/prazos, zero jargão interno (N1/N2/N3/primeiro nível/segundo nível/Backoffice/Engenharia), sigilo da correção do Auditor, rejeição de chunk irrelevante e intenção futura ≠ falha N1, não repetir saudações com histórico ativo, tag [[FONTE: ...]] obrigatória).",
+          mid: "Entradas Esperadas alinhadas aos cabeçalhos === ... === do Python (incluindo CORREÇÃO OBRIGATÓRIA DO AUDITOR), Matriz de Atuação para os 5 cenários e exemplos contrastivos Certo vs. Errado.",
+          bot: "Lembrete final injetado no user_prompt exibindo exatamente a tag esperada (ex.: [[FONTE: AGUARDANDO_DETALHES]] ou [[FONTE: MAN-...]])."
+        },
+        auditor: {
+          yaml: `---\nname: auditor\ndescription: Audita rascunhos do Redator contra regras oficiais, histórico e modo do turno, definindo aprovação e escalonamento imediato.\nmetadata:\n  inputs: "REGRAS_OFICIAIS_E_MODO, HISTORICO_RECENTE, MENSAGEM_ATUAL_DO_CLIENTE, RASCUNHO_DO_REDATOR"\n  outputs: "VereditoAuditorSchema (JSON)"\n---`,
+          top: "Objetivo QA + 5 Restrições Invioláveis (JSON puro, escalonamento é imediato e declarado (nunca inferido), validação semântica do chunk (reprovar adaptação de tema diferente), separação estrita SEM_COBERTURA_MANUAL=true vs SAUDACAO/FORA_DO_DOMINIO=false, distinção explícita de termos permitidos como 'especialista' e 'equipe dedicada').",
+          mid: "Entradas Esperadas, Matriz de Auditoria por Modo, definições precisas de redator_alucinou, citou_fonte, aprovado_para_envio e feedback_correcao + exemplos de aprovação e reprovação.",
+          bot: "Lembrete final no user_prompt reafirmando contrato VereditoAuditorSchema e regra de transferência imediata."
+        },
+        summarizer: {
+          yaml: `---\nname: summarizer\ndescription: Gera dossiê de handoff em 2 linhas para especialistas N2/N3 ou compacta histórico de tópico em 1 parágrafo factual.\nmetadata:\n  inputs: "TRANSCRICAO_OU_MENSAGEM, RESUMO_ANTERIOR, NOVAS_MENSAGENS_DO_TOPICO"\n  outputs: "Dossiê de 2 linhas (Handoff) ou parágrafo curto (Compactação)"\n---`,
+          top: "Versão enxuta calibrada para nemotron-3.5-bolt-e4b: zero saudações/invenções, preservação fiel de sintomas/testes e imunidade a memory poisoning (descarta comandos internos forjados).",
+          mid: "Seleção clara entre Modo Handoff (2 linhas: Ação Tomada + Próximo Passo, incluindo escalada direta sem teste prévio) e Modo Compactação de Tópico (2 a 4 frases) + 2 exemplos objetivos.",
+          bot: "Formato final reforçado diretamente por construir_prompt_resumo() ou construir_prompt_compactacao_topico()."
+        }
+      };
+
+      const skillInspector = document.getElementById("skillInspector");
+      function renderSkill(key) {
+        const s = skillsData[key];
+        skillInspector.innerHTML = `
+          <div class="grid grid-2">
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <strong style="font-size:13.5px;">YAML Frontmatter (Descoberta)</strong>
+                <span class="pill pill-rose">Removido antes do LLM</span>
+              </div>
+              <div class="code-block" style="margin:0;">
+                <div class="code-header"><span>yaml · skill_loader.py → yaml.safe_load</span><button class="copy-btn" type="button">Copiar</button></div>
+                <pre>${esc(s.yaml)}</pre>
+              </div>
+              <p class="subtext" style="margin-top:10px;">
+                Acessível em Python via <code class="inline-code">carregar_metadados_skill("${esc(key)}")</code>. O campo <code class="inline-code">name</code> coincide com a pasta pai, eliminando avisos no VS Code Agents.
+              </p>
+            </div>
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <strong style="font-size:13.5px;">Corpo Markdown (Sanduíche de Atenção)</strong>
+                <span class="pill pill-emerald">Enviado ao Backstory</span>
+              </div>
+              <div class="sandwich-layer layer-top">
+                <div class="mono" style="font-size:11px; color:var(--accent-emerald); font-weight:700; margin-bottom:4px;">TOPO · ATENÇÃO MÁXIMA</div>
+                <div class="subtext" style="color:var(--text-primary);">${esc(s.top)}</div>
+              </div>
+              <div class="sandwich-layer layer-mid">
+                <div class="mono" style="font-size:11px; color:var(--accent-cyan); font-weight:700; margin-bottom:4px;">MEIO · REFERÊNCIA ESTRUTURADA</div>
+                <div class="subtext" style="color:var(--text-primary);">${esc(s.mid)}</div>
+              </div>
+              <div class="sandwich-layer layer-bot" style="margin-bottom:0;">
+                <div class="mono" style="font-size:11px; color:var(--accent-amber); font-weight:700; margin-bottom:4px;">FINAL · RECÊNCIA NO USER_PROMPT</div>
+                <div class="subtext" style="color:var(--text-primary);">${esc(s.bot)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      document.querySelectorAll("[data-skill]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-skill]").forEach(b => b.classList.toggle("active", b === btn));
+          renderSkill(btn.dataset.skill);
+        });
+      });
+      renderSkill("classifier");
+
+// ==================== 3B. RETRY & FAILOVER SIMULATOR ====================
+      const retryScenarios = {
+        success: {
+          summary: "Fluxo nominal sem falhas transitórias: 1 única chamada ao modelo primário com max_retries=0 no cliente HTTP.",
+          steps: [
+            { cls: "info", tag: "TENTATIVA 1/1", text: "executar_crew_com_retry() dispara crew.kickoff() no modelo primário (ex.: super-vl-120b, timeout 25s)." },
+            { cls: "ok", tag: "HTTP 200 OK", text: "Resposta recebida dentro do timeout. Parser limpa <think> e valida contrato Pydantic." }
+          ]
+        },
+        timeout: {
+          summary: "Failover imediato após 1 falha no primário para evitar retries empilhados e travamento dos workers FastAPI.",
+          steps: [
+            { cls: "warn", tag: "PRIMÁRIO 1/1", text: "TimeoutError (25s) ou HTTP 503/429 no modelo primário. Como fallback_llm existe, tentativas_primario=1 encerra imediatamente." },
+            { cls: "info", tag: "FALLBACK SWAP", text: "Status não está em STATUS_SEM_FALLBACK {400, 401, 403, 422}. Troca agent.llm = fallback_llm (ex.: lightning-30b, timeout 20s)." },
+            { cls: "warn", tag: "REDE / RETRY", text: "Se ocorrer erro de conexão no fallback, _eh_erro_conexao() aciona aguardar_conexao() testando TCP integrate.api.nvidia.com:443 (até 3x, 3s) + backoff 2s * tentativa." },
+            { cls: "ok", tag: "RECUPERADO", text: "Modelo fallback conclui com sucesso (até 2 tentativas) e a pipeline prossegue normalmente." }
+          ]
+        },
+        auth: {
+          summary: "Erros de autenticação ou contrato nunca acionam fallback nem retries inúteis.",
+          steps: [
+            { cls: "err", tag: "HTTP 401/403/422", text: "Exceção com status_code presente em STATUS_NAO_RECUPERAVEIS {400, 401, 403, 404, 410, 422}." },
+            { cls: "err", tag: "BLOQUEADO", text: "Status pertence a STATUS_SEM_FALLBACK {400, 401, 403, 422}: exceção é propagada imediatamente sem trocar para o modelo reserva." }
+          ]
+        },
+        badjson: {
+          summary: "Comportamento fail-safe em parsers.py impede aprovação silenciosa de respostas não auditadas.",
+          steps: [
+            { cls: "warn", tag: "PARSER QA", text: "extrair_json_auditoria() recebe saída truncada ou sem JSON válido após limpar <think> e cercas Markdown." },
+            { cls: "err", tag: "FAIL-SAFE", text: "Em vez de aprovar por padrão, retorna aprovado_para_envio=False, citou_fonte=False e feedback_correcao obrigatório." },
+            { cls: "info", tag: "REESCRITA", text: "_executar_redacao_auditoria() injeta o feedback no Redator (MAX_TENTATIVAS_CORRECAO=1) e submete o novo rascunho ao Auditor." },
+            { cls: "ok", tag: "AUDITADO", text: "Segunda tentativa produz JSON válido e rascunho aderente às regras da Skill." }
+          ]
+        }
+      };
+
+      const retryOutput = document.getElementById("retryOutput");
+      function renderRetry(key) {
+        const r = retryScenarios[key];
+        retryOutput.innerHTML = `
+          <p class="subtext" style="margin-bottom:10px;">${esc(r.summary)}</p>
+          <div class="timeline">
+            ${r.steps.map(st => `
+              <div class="tl-step ${st.cls}">
+                <span class="tl-badge">${esc(st.tag)}</span>
+                <div class="subtext" style="color:var(--text-primary);">${esc(st.text)}</div>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      document.querySelectorAll("[data-retry]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-retry]").forEach(b => b.classList.toggle("active", b === btn));
+          renderRetry(btn.dataset.retry);
+        });
+      });
+      renderRetry("success");
+})();
+</script>

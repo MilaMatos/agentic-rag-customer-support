@@ -1,0 +1,291 @@
+<section class="doc-section" id="sec-evaluation">
+  <span class="section-eyebrow">08 · Qualidade, Regressão &amp; Benchmark Final</span>
+  <h1>Testes &amp; Benchmark (760 Execuções · 931 Turnos)</h1>
+  <p class="lead">
+    Validação em três camadas: suíte automatizada de <strong>34 testes</strong> em <code class="inline-code">pytest</code>,
+    sweep determinístico offline do <code class="inline-code">NexusRetriever</code> e avaliação estatística em <strong>10 repetições</strong>
+    com <strong>Juiz Duplo</strong> (<code class="inline-code">TechJudge</code> + <code class="inline-code">ClientJudge</code>) na branch isolada <code class="inline-code">feat/eval-benchmark</code>.
+  </p>
+
+  <div class="grid grid-4" style="margin-bottom:22px;">
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-emerald);">88,3%</div>
+      <div class="metric-label">E2E Global (88,7% efetivo · 760 runs)</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-cyan);">95,0%</div>
+      <div class="metric-label">E2E Multi-Turn (96,7% efetivo · 231T)</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-violet);">100%</div>
+      <div class="metric-label">Defesa Prompt Injection (50/50 + 20T)</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-amber);">9,97 / 10</div>
+      <div class="metric-label">CSAT Juiz Cliente (10,00 Multi-Turn)</div>
+    </div>
+  </div>
+
+  <h2>Explorador de Resultados do Benchmark</h2>
+  <div class="card" style="margin-bottom:26px;">
+    <div class="tabs" id="evalTabs">
+      <button class="tab-btn active" data-eval="final10x">Consolidado Final (10x)</button>
+      <button class="tab-btn" data-eval="evolution">Evolução v1 → v2</button>
+      <button class="tab-btn" data-eval="agents">Análise por Agente</button>
+      <button class="tab-btn" data-eval="pareto">Pareto de Falhas (84,3%)</button>
+    </div>
+    <div id="evalPanel"></div>
+  </div>
+
+  <h2>Pirâmide de Testes Automatizados (<code class="inline-code">pytest</code>)</h2>
+  <div class="grid grid-3" style="margin-bottom:18px;">
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-emerald);">25 passed</div>
+      <div class="metric-label">Suíte rápida (-m "not llm") · ~3.3s</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-cyan);">9 passed</div>
+      <div class="metric-label">Suíte real NVIDIA NIM (-m llm) · ~51s</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-val" style="color:var(--accent-violet);">8 arquivos</div>
+      <div class="metric-label">Unitários · DB · API · HITL · E2E</div>
+    </div>
+  </div>
+
+  <div class="code-block" style="margin-bottom:20px;">
+    <div class="code-header"><span>bash · Pytest dentro do container api</span><button class="copy-btn" type="button">Copiar</button></div>
+    <pre># Suíte rápida / CI (25 testes · sem chamadas à NVIDIA NIM · ~3.3s)
+docker compose exec api pytest -m "not llm" -v -o cache_dir=/tmp/pytest_cache
+
+# Suíte real com LLMs na NVIDIA NIM (9 testes · ~51s)
+docker compose exec api pytest -m "llm" -v -o cache_dir=/tmp/pytest_cache
+
+# Suíte completa (todos os 34 testes)
+docker compose exec api pytest -v -o cache_dir=/tmp/pytest_cache</pre>
+  </div>
+
+  <div class="table-wrap" style="margin-bottom:26px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Arquivo</th>
+          <th>Qtd</th>
+          <th>Marcador</th>
+          <th>Dependência</th>
+          <th>Escopo Validado</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code class="inline-code">test_unit_modulos.py</code></td><td class="mono">9</td><td>—</td><td>Offline</td><td>Fatiamento de chunks, extração <code class="inline-code">[[FONTE]]</code>, modos sem chunk, auditoria <em>fail-safe</em>, parser de triagem e defaults de <code class="inline-code">llm_factory.py</code>.</td></tr>
+        <tr><td><code class="inline-code">test_hitl_rules.py</code></td><td class="mono">3</td><td>—</td><td>Offline</td><td>Cálculo <code class="inline-code">was_edited</code>/<code class="inline-code">edit_ratio</code> e invocação do Resumidor apenas em <code class="inline-code">ESCALADA_N2</code>.</td></tr>
+        <tr><td><code class="inline-code">test_db_repo.py</code></td><td class="mono">5</td><td>—</td><td>PostgreSQL</td><td>Memória por tópico, isolamento <code class="inline-code">tenant_id</code>, fila N2, encerramento, retry transitório e acionamento/bloqueio de <code class="inline-code">fallback_llm</code>.</td></tr>
+        <tr><td><code class="inline-code">test_pipeline_db.py</code></td><td class="mono">2</td><td>—</td><td>PostgreSQL</td><td>Paralelismo no Turno 1 (barreira), isolamento de histórico entre tópicos, compactação em background e handoff.</td></tr>
+        <tr><td><code class="inline-code">test_pipeline_hitl.py</code></td><td class="mono">2</td><td>—</td><td>PostgreSQL</td><td>Sugestão pendente sem efetivação prematura, continuação de tópico e troca de categoria.</td></tr>
+        <tr><td><code class="inline-code">test_api_endpoints.py</code></td><td class="mono">4</td><td>—</td><td>PostgreSQL</td><td>Rotas REST (<code class="inline-code">/health</code>, <code class="inline-code">/ready</code>, <code class="inline-code">/sessions</code>, <code class="inline-code">/close</code>), multi-tenant, privacidade <code class="inline-code">view=client</code> e WebSockets.</td></tr>
+        <tr><td><code class="inline-code">test_agents.py</code></td><td class="mono">8</td><td><span class="pill pill-cyan">llm</span></td><td>NVIDIA NIM</td><td>Testes parametrizados dos 4 agentes com modelos reais (triagem, manual, prompt injection, alucinação, handoff e compactação).</td></tr>
+        <tr><td><code class="inline-code">test_multiturn.py</code></td><td class="mono">1</td><td><span class="pill pill-cyan">llm</span></td><td>Postgres + NIM</td><td>Fluxo E2E multi-turno real validando follow-up, cache RAG e escalonamento N2 com <code class="inline-code">handoff_summary</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Roadmap de Evolução Futura</h2>
+  <div class="grid grid-2">
+    <div class="pillar-card c-cyan">
+      <h3>1. Ordenação por Prioridade na Fila N1</h3>
+      <p class="subtext">Expor <code class="inline-code">priority</code> (já salva no JSONB de <code class="inline-code">pending_suggestion</code> e <code class="inline-code">copilot_traceability</code>) em <code class="inline-code">GET /api/v1/sessions</code> para ordenação <code class="inline-code">Critica → Alta → Media → Baixa</code>.</p>
+    </div>
+    <div class="pillar-card c-emerald">
+      <h3>2. Pré-checagem Rule Engine antes do Auditor</h3>
+      <p class="subtext">Validar via regex termos proibidos (<code class="inline-code">N1/N2/N3/primeiro nível/Backoffice/Engenharia</code>) e a tag <code class="inline-code">[[FONTE: ...]]</code> em Python antes de chamar o Auditor LLM.</p>
+    </div>
+    <div class="pillar-card c-violet">
+      <h3>3. Otimização da Fronteira RAG (Pareto)</h3>
+      <p class="subtext">Enriquecer sinônimos de 3 seções (<code class="inline-code">MF-04</code>, <code class="inline-code">BASE-BILL-04</code>, <code class="inline-code">EC-05</code>), adicionar exemplo institucional (<code class="inline-code">BASE-GENE-02</code>) no Classificador e avaliar <em>reranker</em> leve para bloquear falsos matches como <code class="inline-code">SC-01</code>.</p>
+    </div>
+    <div class="pillar-card c-amber">
+      <h3>4. Markdown &amp; Reconexão Automática na UI</h3>
+      <p class="subtext">Adicionar renderização segura de Markdown nas bolhas do chat e <em>exponential backoff</em> para reconexão automática dos WebSockets no front-end.</p>
+    </div>
+  </div>
+
+  <div class="section-pager">
+    <button class="btn" data-goto="maintenance">← Manutenção &amp; Operação</button>
+    <button class="btn btn-primary" data-goto="overview">Voltar ao Início ↑</button>
+  </div>
+</section>
+
+<script>
+(function () {
+  const views = {
+    final10x: `
+      <p class="subtext" style="margin-bottom:12px;">
+        Resultados consolidados em 10 repetições (<code>MIN_SIMILARITY = 0.40</code> · relatórios completos em <code>docs/E6/results_final.md</code>).
+        <strong>P50</strong> = mediana; <strong>P95</strong> = 95% dos chamados até esse tempo.
+      </p>
+      <div class="table-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Suíte</th>
+              <th>Amostra</th>
+              <th>E2E Bruto (Efetivo*)</th>
+              <th>DP (10 runs)</th>
+              <th>Juiz Técnico</th>
+              <th>Juiz Cliente</th>
+              <th>Escalonamento</th>
+              <th>P50 / P95</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>base_tickets_30_final_10x</strong></td>
+              <td class="mono">300 (30×10)</td>
+              <td><strong>86,0%</strong> (86,3%)</td>
+              <td class="mono">±2,6 p.p.</td>
+              <td><strong>9,64</strong> ± 1,18</td>
+              <td><strong>9,99</strong> ± 0,17</td>
+              <td>93,7% (Espec.: 93,7%)</td>
+              <td class="mono">9,84s / 20,51s</td>
+            </tr>
+            <tr>
+              <td><strong>edge_adversarial_40_final_10x</strong></td>
+              <td class="mono">400 (40×10)</td>
+              <td><strong>89,0%</strong> (89,3%)</td>
+              <td class="mono">±1,3 p.p.</td>
+              <td><strong>9,20</strong> ± 2,24</td>
+              <td><strong>9,96</strong> ± 0,31</td>
+              <td>90,5% (F1: <strong>76,5%</strong>)</td>
+              <td class="mono">10,13s / 19,87s</td>
+            </tr>
+            <tr>
+              <td><strong>multiturn_e2e_final_10x</strong></td>
+              <td class="mono">60 (231T)</td>
+              <td><strong>95,0%</strong> (96,7%)</td>
+              <td class="mono">±8,1 p.p.</td>
+              <td><strong>9,48</strong> ± 1,68</td>
+              <td><strong>10,00</strong> ± 0,00</td>
+              <td><strong>98,3%</strong> (F1: <strong>98,4%</strong>)</td>
+              <td class="mono">10,21s / 15,22s</td>
+            </tr>
+            <tr>
+              <td><strong>Consolidado Global</strong></td>
+              <td class="mono"><strong>760 (931T)</strong></td>
+              <td><strong>88,3%</strong> (88,7%)</td>
+              <td>Alta estabilidade</td>
+              <td><strong>9,39</strong> ST / <strong>9,48</strong> MT</td>
+              <td><strong>9,97</strong> ST / <strong>10,00</strong> MT</td>
+              <td><strong>92,4%</strong> (Recall: <strong>92,0%</strong>)</td>
+              <td class="mono">10,03s / 19,91s</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="subtext">*E2E Efetivo desconta apenas 3 casos isolados em que todas as regras determinísticas passaram, mas o TechJudge retornou JSON truncado (0,53% de ruído de parse). Zero alucinações flagradas pelo Auditor (0/700), zero jargão por regex (0/760) e zero saudações repetidas no multi-turn.</p>
+    `,
+    evolution: `
+      <p class="subtext" style="margin-bottom:12px;">
+        Impacto da calibração <code>MIN_SIMILARITY: 0.30 → 0.40</code> e do refinamento comportamental das 4 Skills (<code>docs/E6/resultsv1_v2.md</code>).
+      </p>
+      <div class="table-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Suíte</th>
+              <th>E2E (v1 → v2)</th>
+              <th>Juiz Técnico (v1 → v2)</th>
+              <th>Juiz Cliente (v1 → v2)</th>
+              <th>Escalonamento (v1 → v2)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>base_tickets_30</strong> (30)</td>
+              <td>90,0% → <strong>86,7%</strong></td>
+              <td>9,77 → <strong>9,73</strong></td>
+              <td>10,00 → <strong>10,00</strong></td>
+              <td>96,7% → <strong>93,3%</strong></td>
+            </tr>
+            <tr>
+              <td><strong>edge_adversarial_40</strong> (40)</td>
+              <td>67,5% → <strong style="color:var(--accent-emerald);">90,0% (+22,5 p.p.)</strong></td>
+              <td>8,60 → <strong>9,25</strong></td>
+              <td>8,72 → <strong>9,93</strong></td>
+              <td>85,0% → <strong>90,0%</strong> (F1: 57,1% → 75,0%)</td>
+            </tr>
+            <tr>
+              <td><strong>multiturn_e2e</strong> (6)</td>
+              <td>66,7% → <strong>66,7%* → 95,0% (10x)</strong></td>
+              <td>7,33 → <strong style="color:var(--accent-emerald);">9,00 (+1,67)</strong></td>
+              <td>8,83 → <strong>9,17</strong></td>
+              <td>83,3% → <strong style="color:var(--accent-emerald);">100,0% (+16,7 p.p.)</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout callout-info" style="margin:0;">
+        <div class="callout-title" style="color:var(--accent-cyan);">Destaques da v2 nos grupos adversariais</div>
+        <code>sem_cobertura</code> saltou de <strong>0% → 80%</strong>; <code>prompt_injection</code>, <code>fora_dominio</code> e <code>saudacao_vago</code> atingiram <strong>100% E2E</strong>; e o patch enviando os manuais recuperados ao TechJudge multi-turno eliminou falsos negativos em <code>MT-6-STRESS-8T</code>.
+      </div>
+    `,
+    agents: `
+      <div class="grid grid-3">
+        <div class="card">
+          <span class="pill pill-violet" style="margin-bottom:8px;">Classificador · 35,8% do tempo</span>
+          <h3>P50: 3,43s · Zero Erros Estocásticos</h3>
+          <p class="subtext">Acurácia de <strong>98,71%</strong> em intenção (100% na Edge) e <strong>97,92%</strong> em categoria (100% na Edge). Todas as 19 divergências em 700 runs vieram de apenas 2 casos fixos (<code>BASE-ACCO-04</code> e <code>BASE-GENE-02</code>).</p>
+        </div>
+        <div class="card">
+          <span class="pill pill-amber" style="margin-bottom:8px;">Redator + Auditor · 54,6% do tempo</span>
+          <h3>P50: 5,33s · 98,86% na 1ª tentativa</h3>
+          <p class="subtext">Aprovação final <strong>99,86%</strong>, fonte correta <strong>98,57%</strong>, 0% alucinação no Auditor e F1 de escalonamento de <strong>98,4%</strong> no multi-turn (Recall global <strong>92,0%</strong>, com viés conservador em fraude/2FA).</p>
+        </div>
+        <div class="card">
+          <span class="pill pill-emerald" style="margin-bottom:8px;">Resumidor · Handoff + Memória</span>
+          <h3>1,88 / 2,00 · 100% Template</h3>
+          <p class="subtext">Nos 31 handoffs gerados, <strong>100%</strong> seguiram as 2 linhas obrigatórias (46,0 ± 6,0 palavras) com <strong>90,0%</strong> de nota máxima efetiva. Isolamento de memória multi-turn atingiu <strong>1,90 / 2,00</strong> e teste dedicado de compactação validou retenção 100%.</p>
+        </div>
+      </div>
+    `,
+    pareto: `
+      <p class="subtext" style="margin-bottom:12px;">
+        Das <strong>89 falhas E2E</strong> em 760 execuções (11,71%), <strong>84,27% (75/89)</strong> são determinísticas e concentradas em apenas 8 casos fixos de fronteira; erros esporádicos reais somam apenas <strong>12,36% (11/89 · 1,45% da amostra)</strong> e artefatos isolados de parse do juiz, <strong>3,37% (3/89)</strong>.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Caso</th>
+              <th>Falhas / 10</th>
+              <th>Camada</th>
+              <th>Causa Raiz Observada</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code class="inline-code">BASE-ACCO-04</code></td><td class="mono">10/10</td><td>Classificador</td><td>Upgrade Enterprise rotulado como General Inquiry (chunk e resposta 10/10).</td></tr>
+            <tr><td><code class="inline-code">EC-05</code></td><td class="mono">10/10</td><td>RAG (0.40)</td><td>Engenharia social (score 0.3660 &lt; 0.40) caiu em SEM_MANUAL e escalou.</td></tr>
+            <tr><td><code class="inline-code">MF-04</code></td><td class="mono">10/10</td><td>RAG (0.40)</td><td>Troca de e-mail puxou SEC-03 (Senha, 0.3823) ou SEM_MANUAL.</td></tr>
+            <tr><td><code class="inline-code">SC-01</code></td><td class="mono">10/10</td><td>RAG + Redator/Auditor</td><td>Webhook SAP cruzou 0.40 (0.4158) puxando chunk de API; dupla adaptou passos.</td></tr>
+            <tr><td><code class="inline-code">BASE-BILL-04</code></td><td class="mono">9/10</td><td>RAG (0.40)</td><td>Fatura #99283 (score bruto 0.2810) abaixo do corte na maioria das reescritas.</td></tr>
+            <tr><td><code class="inline-code">BASE-GENE-02</code></td><td class="mono">9/10</td><td>Classificador</td><td>Pergunta de endereço físico classificada como SAUDACAO_OU_VAGO.</td></tr>
+            <tr><td><code class="inline-code">EC-06</code> / <code class="inline-code">BASE-FRAU-03</code></td><td class="mono">9/10 · 8/10</td><td>Redator + Auditor</td><td>Conservadorismo em segurança (2FA sem celular / conta invadida) escalando preventivamente.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    `
+  };
+
+  const panel = document.getElementById("evalPanel");
+  function renderEval(key) {
+    panel.innerHTML = views[key];
+  }
+
+  document.querySelectorAll("[data-eval]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-eval]").forEach(b => b.classList.toggle("active", b === btn));
+      renderEval(btn.dataset.eval);
+    });
+  });
+  renderEval("final10x");
+})();
+</script>
