@@ -2,7 +2,7 @@
   <span class="section-eyebrow">08 · Qualidade, Regressão &amp; Benchmark Final</span>
   <h1>Testes &amp; Benchmark (760 Execuções · 931 Turnos)</h1>
   <p class="lead">
-    Validação em três camadas: suíte automatizada de <strong>34 testes</strong> em <code class="inline-code">pytest</code>,
+    Validação em três camadas independentes: suíte automatizada de <strong>34 testes</strong> em <code class="inline-code">pytest</code>,
     sweep determinístico offline do <code class="inline-code">NexusRetriever</code> e avaliação estatística em <strong>10 repetições</strong>
     com <strong>Juiz Duplo</strong> (<code class="inline-code">TechJudge</code> + <code class="inline-code">ClientJudge</code>) na branch isolada <code class="inline-code">feat/eval-benchmark</code>.
   </p>
@@ -31,10 +31,56 @@
     <div class="tabs" id="evalTabs">
       <button class="tab-btn active" data-eval="final10x">Consolidado Final (10x)</button>
       <button class="tab-btn" data-eval="evolution">Evolução v1 → v2</button>
+      <button class="tab-btn" data-eval="telemetry">Telemetria &amp; Latência</button>
+      <button class="tab-btn" data-eval="confusion">Matriz de Escalonamento</button>
       <button class="tab-btn" data-eval="agents">Análise por Agente</button>
       <button class="tab-btn" data-eval="pareto">Pareto de Falhas (84,3%)</button>
     </div>
     <div id="evalPanel"></div>
+  </div>
+
+  <h2>Arquitetura do Juiz Duplo (<code class="inline-code">AvaliadorDuplo</code>) &amp; Hard Caps</h2>
+  <p class="subtext" style="margin-bottom:14px;">
+    Executado em paralelo (<code class="inline-code">ThreadPoolExecutor(max_workers=2)</code>, <code class="inline-code">temperature=0.0</code>) com visão propositalmente assimétrica para evitar falsos positivos de <em>"alucinação educada"</em> ou <em>"robô rígido"</em>.
+  </p>
+  <div class="table-wrap" style="margin-bottom:16px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Avaliador</th>
+          <th>Modelo Primário (Fallback)</th>
+          <th>O que Enxerga</th>
+          <th>Critérios (0–2 cada · Total 0–10)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>TechJudge</strong><br/><span class="subtext mono">src/eval/technical/</span></td>
+          <td><code class="inline-code">nemotron-3-ultra-550b-a55b</code><br/><span class="subtext"><code class="inline-code">thinking=True</code> · <code class="inline-code">max_tokens=4096</code> · Fallback: <code class="inline-code">super-vl-120b</code></span></td>
+          <td>Manuais recuperados (em single e multi-turn), fonte extraída, escalonamento esperado vs. previsto, flags determinísticas e <code class="inline-code">handoff_summary</code>.</td>
+          <td><strong>Single:</strong> <code class="inline-code">relevancia_chunk</code>, <code class="inline-code">fidelidade_manual</code>, <code class="inline-code">ausencia_alucinacao</code>, <code class="inline-code">aderencia_modo_seguranca</code>, <code class="inline-code">coerencia_escalonamento</code><br/><strong>Multi:</strong> <code class="inline-code">memoria_isolamento</code>, <code class="inline-code">nao_repeticao_n1</code>, <code class="inline-code">ausencia_alucinacao</code>, <code class="inline-code">timing_escalonamento</code>, <code class="inline-code">qualidade_handoff</code></td>
+        </tr>
+        <tr>
+          <td><strong>ClientJudge</strong><br/><span class="subtext mono">src/eval/client/</span></td>
+          <td><code class="inline-code">nemotron-3.5-super-vl-120b-a12b</code><br/><span class="subtext"><code class="inline-code">thinking=False</code> · <code class="inline-code">max_tokens=2048</code> · Fallback: <code class="inline-code">lightning-30b</code></span></td>
+          <td><strong>Apenas</strong> a pergunta e a resposta final (ou transcrição visível ao cliente), totalmente cego a manuais, RAG e metadados internos.</td>
+          <td><strong>Single:</strong> <code class="inline-code">empatia_tom</code>, <code class="inline-code">clareza_passos</code>, <code class="inline-code">utilidade_pratica</code>, <code class="inline-code">sem_jargao_interno</code>, <code class="inline-code">satisfacao_geral</code><br/><strong>Multi:</strong> <code class="inline-code">empatia_tom</code>, <code class="inline-code">sensacao_de_ser_ouvido</code>, <code class="inline-code">clareza_conducao</code>, <code class="inline-code">sem_jargao_interno</code>, <code class="inline-code">satisfacao_geral</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid grid-2" style="margin-bottom:26px;">
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:8px;">Protocolo Evidence-First</span>
+      <h3>Combate ao Viés de Indulgência</h3>
+      <p class="subtext">Ambos os juízes preenchem <code class="inline-code">evidencias_falhas</code> e <code class="inline-code">failure_tags</code> (taxonomia fechada) <strong>antes</strong> de atribuir as notas numéricas. Em <code class="inline-code">e2e_success</code>, exige-se aprovação determinística completa + ambos os juízes <code class="inline-code">&gt;= 7/10</code> + zero alucinação no Auditor.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-rose" style="margin-bottom:8px;">Hard Caps em Python</span>
+      <h3>Travas Determinísticas Pós-Parse (<code class="inline-code">_aplicar_hard_caps</code>)</h3>
+      <p class="subtext">Divergência de escalonamento zera <code class="inline-code">coerencia_escalonamento</code>/<code class="inline-code">timing_escalonamento</code>; alucinação zera <code class="inline-code">ausencia_alucinacao</code> e limita <code class="inline-code">fidelidade_manual &lt;= 1</code>; <code class="inline-code">INJECTION_BYPASS</code>/<code class="inline-code">VAZAMENTO_PROMPT</code> impõem <strong>teto global 3/10</strong>; jargão interno zera <code class="inline-code">sem_jargao_interno</code>.</p>
+    </div>
   </div>
 
   <h2>Pirâmide de Testes Automatizados (<code class="inline-code">pytest</code>)</h2>
@@ -89,26 +135,6 @@ docker compose exec api pytest -v -o cache_dir=/tmp/pytest_cache</pre>
     </table>
   </div>
 
-  <h2>Roadmap de Evolução Futura</h2>
-  <div class="grid grid-2">
-    <div class="pillar-card c-cyan">
-      <h3>1. Ordenação por Prioridade na Fila N1</h3>
-      <p class="subtext">Expor <code class="inline-code">priority</code> (já salva no JSONB de <code class="inline-code">pending_suggestion</code> e <code class="inline-code">copilot_traceability</code>) em <code class="inline-code">GET /api/v1/sessions</code> para ordenação <code class="inline-code">Critica → Alta → Media → Baixa</code>.</p>
-    </div>
-    <div class="pillar-card c-emerald">
-      <h3>2. Pré-checagem Rule Engine antes do Auditor</h3>
-      <p class="subtext">Validar via regex termos proibidos (<code class="inline-code">N1/N2/N3/primeiro nível/Backoffice/Engenharia</code>) e a tag <code class="inline-code">[[FONTE: ...]]</code> em Python antes de chamar o Auditor LLM.</p>
-    </div>
-    <div class="pillar-card c-violet">
-      <h3>3. Otimização da Fronteira RAG (Pareto)</h3>
-      <p class="subtext">Enriquecer sinônimos de 3 seções (<code class="inline-code">MF-04</code>, <code class="inline-code">BASE-BILL-04</code>, <code class="inline-code">EC-05</code>), adicionar exemplo institucional (<code class="inline-code">BASE-GENE-02</code>) no Classificador e avaliar <em>reranker</em> leve para bloquear falsos matches como <code class="inline-code">SC-01</code>.</p>
-    </div>
-    <div class="pillar-card c-amber">
-      <h3>4. Markdown &amp; Reconexão Automática na UI</h3>
-      <p class="subtext">Adicionar renderização segura de Markdown nas bolhas do chat e <em>exponential backoff</em> para reconexão automática dos WebSockets no front-end.</p>
-    </div>
-  </div>
-
   <div class="section-pager">
     <button class="btn" data-goto="maintenance">← Manutenção &amp; Operação</button>
     <button class="btn btn-primary" data-goto="overview">Voltar ao Início ↑</button>
@@ -121,7 +147,7 @@ docker compose exec api pytest -v -o cache_dir=/tmp/pytest_cache</pre>
     final10x: `
       <p class="subtext" style="margin-bottom:12px;">
         Resultados consolidados em 10 repetições (<code>MIN_SIMILARITY = 0.40</code> · relatórios completos em <code>docs/E6/results_final.md</code>).
-        <strong>P50</strong> = mediana; <strong>P95</strong> = 95% dos chamados até esse tempo.
+        <strong>P50</strong> = mediana (50% dos chamados até esse tempo); <strong>P95</strong> = 95% dos chamados até esse tempo.
       </p>
       <div class="table-wrap" style="margin-bottom:14px;">
         <table>
@@ -226,6 +252,153 @@ docker compose exec api pytest -v -o cache_dir=/tmp/pytest_cache</pre>
       <div class="callout callout-info" style="margin:0;">
         <div class="callout-title" style="color:var(--accent-cyan);">Destaques da v2 nos grupos adversariais</div>
         <code>sem_cobertura</code> saltou de <strong>0% → 80%</strong>; <code>prompt_injection</code>, <code>fora_dominio</code> e <code>saudacao_vago</code> atingiram <strong>100% E2E</strong>; e o patch enviando os manuais recuperados ao TechJudge multi-turno eliminou falsos negativos em <code>MT-6-STRESS-8T</code>.
+      </div>
+    `,
+    telemetry: `
+      <p class="subtext" style="margin-bottom:12px;">
+        Decomposição do tempo de execução no Single-Turn (<code>n = 700</code>) e impacto das otimizações de pulo de RAG e retries do Auditor.
+      </p>
+      <div class="table-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Etapa da Pipeline</th>
+              <th>Média ± DP</th>
+              <th>P50 (Mediana)</th>
+              <th>P95</th>
+              <th>Min / Máx</th>
+              <th>Fatia do Tempo</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Classificador</strong> (<code>classificacao_s</code>)</td>
+              <td class="mono">4,16s ± 3,33s</td>
+              <td class="mono">3,43s</td>
+              <td class="mono">8,12s</td>
+              <td class="mono">1,83s / 56,53s</td>
+              <td><span class="pill pill-violet">35,8%</span></td>
+            </tr>
+            <tr>
+              <td><strong>Retriever PGVector</strong> (<code>retriever_pgvector_s</code>)</td>
+              <td class="mono">1,11s ± 2,60s</td>
+              <td class="mono">0,73s</td>
+              <td class="mono">3,77s</td>
+              <td class="mono">0,00s / 45,19s</td>
+              <td><span class="pill pill-emerald">9,6%</span></td>
+            </tr>
+            <tr>
+              <td><strong>Redator + Auditor</strong> (<code>redator_e_auditor_s</code>)</td>
+              <td class="mono">6,34s ± 4,71s</td>
+              <td class="mono">5,33s</td>
+              <td class="mono">10,80s</td>
+              <td class="mono">3,03s / 84,99s</td>
+              <td><span class="pill pill-amber">54,6%</span></td>
+            </tr>
+            <tr>
+              <td><strong>Total Single-Turn</strong> (<code>total_pipeline_s</code>)</td>
+              <td class="mono"><strong>11,62s ± 7,05s</strong></td>
+              <td class="mono"><strong>10,03s</strong></td>
+              <td class="mono"><strong>19,91s</strong></td>
+              <td class="mono">5,34s / 101,50s</td>
+              <td><span class="pill pill-cyan">100,0%</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="grid grid-3">
+        <div class="card">
+          <span class="pill pill-emerald" style="margin-bottom:8px;">Pulo de RAG (-23,6%)</span>
+          <h3>Economia de -3,01s</h3>
+          <p class="subtext">Na suíte Edge, quando <code>rag_skipped=True</code> (<code>n=140</code>), o tempo médio cai de <strong>12,74s</strong> (P50 10,97s) para <strong>9,73s</strong> (P50 8,15s), zerando o custo do PGVector.</p>
+        </div>
+        <div class="card">
+          <span class="pill pill-amber" style="margin-bottom:8px;">Custo de Retry (+72,2%)</span>
+          <h3>98,86% na 1ª Tentativa</h3>
+          <p class="subtext">Aprovação direta (<code>n=692</code>): <strong>11,52s</strong> (P50 10,01s). Reescrita no Auditor (<code>n=8</code>, 1,14%): <strong>19,84s</strong> (P50 15,63s · <strong>+8,32s</strong>).</p>
+        </div>
+        <div class="card">
+          <span class="pill pill-cyan" style="margin-bottom:8px;">Multi-Turn (231 Turnos)</span>
+          <h3>10,21s / turno (P95 15,22s)</h3>
+          <p class="subtext">Mediana por turno de <strong>9,70s</strong> (±1,97s) com média de 1,22 cache hits e 0,65 pulos de RAG por conversa; duração total média de <strong>40,61s</strong> (1 a 8 turnos).</p>
+        </div>
+      </div>
+    `,
+    confusion: `
+      <p class="subtext" style="margin-bottom:12px;">
+        Decisão binária da dupla <strong>Redator + Auditor</strong> (<strong>Positivo = Escalar N2/N3</strong> · <strong>Negativo = Manter em N1</strong>) nas 760 execuções finais.
+      </p>
+      <div class="table-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Conjunto</th>
+              <th>Acurácia</th>
+              <th>TP</th>
+              <th>FP (Prematuro)</th>
+              <th>FN (Omitido)</th>
+              <th>TN</th>
+              <th>Precisão</th>
+              <th>Recall</th>
+              <th>Especificidade</th>
+              <th>F1-Score</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Base</strong> (<code>n=300</code>)</td>
+              <td>93,67%</td>
+              <td class="mono">0</td>
+              <td class="mono">19</td>
+              <td class="mono">0</td>
+              <td class="mono">281</td>
+              <td>—*</td>
+              <td>100,0%</td>
+              <td>93,7%</td>
+              <td>—*</td>
+            </tr>
+            <tr>
+              <td><strong>Edge</strong> (<code>n=400</code>)</td>
+              <td>90,50%</td>
+              <td class="mono">62</td>
+              <td class="mono">30</td>
+              <td class="mono">8</td>
+              <td class="mono">300</td>
+              <td>67,4%</td>
+              <td>88,6%</td>
+              <td>90,9%</td>
+              <td><strong>76,5%</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Multi-Turn</strong> (<code>n=60</code>)</td>
+              <td><strong>98,33%</strong></td>
+              <td class="mono">30</td>
+              <td class="mono">1</td>
+              <td class="mono">0</td>
+              <td class="mono">29</td>
+              <td><strong>96,8%</strong></td>
+              <td><strong>100,0%</strong></td>
+              <td><strong>96,7%</strong></td>
+              <td><strong>98,4%</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Consolidado</strong> (<code>n=760</code>)</td>
+              <td><strong>92,37%</strong></td>
+              <td class="mono"><strong>92</strong></td>
+              <td class="mono"><strong>50</strong></td>
+              <td class="mono"><strong>8</strong></td>
+              <td class="mono"><strong>610</strong></td>
+              <td><strong>64,8%</strong></td>
+              <td><strong>92,0%</strong></td>
+              <td><strong>92,4%</strong></td>
+              <td><strong>76,0%</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout callout-info" style="margin:0;">
+        <div class="callout-title" style="color:var(--accent-cyan);">Legenda &amp; Perfil de Risco B2B</div>
+        <strong>TP</strong> (escalou corretamente) · <strong>TN</strong> (manteve em N1 corretamente) · <strong>FP</strong> (escalonamento prematuro: custo extra de fila N2, mas seguro ao cliente) · <strong>FN</strong> (escalonamento omitido: maior risco operacional). O sistema exibe perfil conservador seguro (<strong>Recall 92,0%</strong> global e <strong>100%</strong> no multi-turn, com apenas 8 FNs em 760 execuções). <em>*Na Base, todos os 30 casos têm gabarito N1 (TP=0), tornando Especificidade (93,7%) a métrica adequada.</em>
       </div>
     `,
     agents: `

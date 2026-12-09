@@ -154,6 +154,40 @@
             <div class="detail-panel" id="stateDetail"></div>
           </div>
 
+          
+          <h2>Concorrência, Paralelismo &amp; Proteção contra Race Conditions</h2>
+          <div class="grid grid-3" style="margin-bottom:22px;">
+            <div class="card">
+              <span class="pill pill-cyan" style="margin-bottom:8px;">ThreadPoolExecutor (2 workers)</span>
+              <h3>Turno 1 Especulativo</h3>
+              <p class="subtext">Em <code class="inline-code">_triagem_e_rag_turno1_paralelo()</code>, o Classificador e o <code class="inline-code">embed_query(pergunta_cliente)</code> executam em paralelo. Se o retorno for <code class="inline-code">SAUDACAO_OU_VAGO</code> ou <code class="inline-code">FORA_DO_DOMINIO</code>, o vetor especulativo é descartado sem consultar o PostgreSQL.</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-indigo" style="margin-bottom:8px;">Debounce + Generation Token</span>
+              <h3>Message Coalescing Seguro</h3>
+              <p class="subtext">Rajadas dentro de <code class="inline-code">COPILOT_DEBOUNCE_SECONDS</code> (2,5s) cancelam timers anteriores e incrementam <code class="inline-code">_generation_tokens[session_id]</code>. Se uma inferência antiga terminar após nova mensagem, confirmação ou escalada, seu resultado obsoleto é descartado silenciosamente.</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-violet" style="margin-bottom:8px;">ThreadPoolExecutor (4 workers)</span>
+              <h3>Compactação Assíncrona com Lock</h3>
+              <p class="subtext">A compactação de tópicos roda em <code class="inline-code">_bg_executor</code> sem bloquear o retorno HTTP de <code class="inline-code">confirmar_envio_db()</code>. O conjunto <code class="inline-code">_compactacoes_ativas</code> protegido por <code class="inline-code">threading.Lock</code> impede compactações duplicadas concorrentes para o mesmo <code class="inline-code">(session_id, categoria)</code>.</p>
+            </div>
+          </div>
+
+          <h2>Ciclo de Vida (Lifespan) &amp; Isolamento Multi-Tenant Ponta a Ponta</h2>
+          <div class="grid grid-2" style="margin-bottom:24px;">
+            <div class="card">
+              <span class="pill pill-emerald" style="margin-bottom:8px;">FastAPI Lifespan</span>
+              <h3>Singleton &amp; Graceful Shutdown</h3>
+              <p class="subtext">No startup (<code class="inline-code">src/api/main.py</code>), a API executa <code class="inline-code">criar_tabelas()</code> de forma idempotente e inicializa um singleton <code class="inline-code">NexusSupportPipeline</code> em <code class="inline-code">app.state.pipeline</code>. No encerramento do processo, invoca <code class="inline-code">pipeline.shutdown(wait_pending=True)</code> para concluir compactações de memória em andamento antes de derrubar os workers.</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-amber" style="margin-bottom:8px;">Isolamento Transversal</span>
+              <h3>Barreira <code class="inline-code">tenant_id</code> em 3 Camadas</h3>
+              <p class="subtext">O identificador extraído por <code class="inline-code">get_tenant_id</code> atravessa toda a stack: filtra todas as consultas SQL nas 3 tabelas indexadas (<code class="inline-code">chat_sessions</code>, <code class="inline-code">chat_messages</code>, <code class="inline-code">copilot_traceability</code>), isola salas WebSocket por <code class="inline-code">(tenant_id, session_id)</code> / <code class="inline-code">tenant_id</code> e garante que filas N1 e Especialista nunca cruzem clientes de organizações distintas.</p>
+            </div>
+          </div>
+
           <h2>Registros de Decisão Arquitetural (ADRs)</h2>
           <div class="accordion" id="adrAccordion">
             <div class="acc-item open">
@@ -208,6 +242,15 @@
               </button>
               <div class="acc-body">
                 Cada agente encapsula classe, prompt dinâmico e <code class="inline-code">SKILL.md</code> na própria pasta. O frontmatter YAML compatível com <code class="inline-code">agentskills.io</code> é removido pelo <code class="inline-code">skill_loader.py</code> antes do envio ao LLM, preservando governança sem desperdiçar tokens.
+              </div>
+            </div>
+            <div class="acc-item">
+              <button class="acc-trigger" type="button">
+                <span><span class="pill pill-cyan" style="margin-right:8px;">ADR-07</span>Trade-off do Embedding Especulativo no Turno 1 vs. <code>search_query</code></span>
+                <span class="acc-chevron">▼</span>
+              </button>
+              <div class="acc-body">
+                No Turno 1 do chat HITL (<code class="inline-code">gerar_sugestao_db</code>), optou-se por calcular o embedding sobre a <code class="inline-code">pergunta_cliente</code> bruta em paralelo ao Classificador para reduzir a latência inicial (evitando esperar o LLM antes de vetorizar). A <code class="inline-code">search_query</code> limpa e contextualizada entra em ação no fluxo single-turn (<code class="inline-code">processar_ticket</code>) e a partir do Turno 2+ do HITL em follow-ups pós-saudação ou trocas de tópico (quando o cache não se aplica).
               </div>
             </div>
           </div>
