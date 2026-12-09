@@ -1,70 +1,67 @@
 # Suíte de Testes (`tests/`)
 
-Esta pasta reúne os testes automatizados de regressão da pipeline multi-agente, memória no PostgreSQL e resiliência de modelos.
+Esta pasta reúne os **34 testes automatizados** de regressão da pipeline multi-agente, regras HITL, persistência/memória no PostgreSQL, contratos REST/WebSocket e resiliência de modelos LLM.
 
-> **Nota sobre benchmarks de modelos:** avaliações estatísticas extensivas (Single-Turn 68×5, Multi-Turno com cliente simulado e Juiz Duplo) ficam isoladas na branch **`feat/eval-benchmark`**. Os testes aqui garantem que o código de produção em `main` funciona corretamente a cada alteração.
+> **Nota sobre benchmarks estatísticos:** a bateria completa de avaliação de modelos e Skills (`760` execuções em 10 repetições · `931` turnos reais com Juiz Duplo) permanece isolada na branch **`feat/eval-benchmark`**, com os relatórios consolidados disponíveis em `docs/E6/`. Os testes em `tests/` validam a integridade funcional do código de produção na `main`.
 
 ---
 
 ## 1. Estrutura da Suíte (34 testes)
 
-| Arquivo | Qtd | Marcador | Dependências | O que valida |
+| Arquivo | Qtd | Marcador | Dependências | Escopo Validado |
 | :--- | :---: | :---: | :--- | :--- |
-| `test_unit_modulos.py` | 8 | — | Nenhuma (offline) | Fatiamento de chunks, parsers determinísticos (`[[FONTE]]`, JSON sujo), prompts fora de escopo e defaults do `llm_factory.py` (`thinking=False`). |
-| `test_db_repo.py` | 5 | — | PostgreSQL (Docker) | Ciclo de memória por tópico (`chat_sessions`/`chat_messages`/`copilot_traceability`), isolamento por `tenant_id`, encerramento/limpeza, fila N2, retry transitório e acionamento/bloqueio de `fallback_llm`. |
-| `test_pipeline_db.py` | 2 | — | PostgreSQL (Docker) | Execução paralela no Turno 1 (`Classificador` + embedding), RAG sem `category_filter`, isolamento de histórico entre tópicos, compactação em background e handoff. |
-| `test_agents.py` | 9 | `llm` | NVIDIA NIM (`.env`) | Testes parametrizados individuais dos 4 agentes (Classificador, Redator N1, Auditor QA e Resumidor — handoff e compactação) incluindo prompt injection e alucinação. |
-| `test_multiturn.py` | 1 | `llm` | PostgreSQL + NVIDIA NIM | Fluxo E2E de 2 turnos com LLMs reais validando follow-up, reutilização de cache RAG (`0 ms`) e escalonamento N2 com geração de `handoff_summary`. |
-| `test_api_endpoints.py` | 4 | — | PostgreSQL (Docker) | Rotas REST (`/health`, `/ready`, `/sessions`, `/close`), isolamento multi-tenant, privacidade `view=client`, WebSockets e fila do especialista. |
-| `test_hitl_rules.py` | 3 | — | Nenhuma (offline) | Cálculo de edição (`was_edited`/`edit_ratio`) e regra de chamada sob demanda do Resumidor apenas no escalonamento N2. |
-| `test_pipeline_hitl.py` | 2 | — | PostgreSQL (Docker) | Fluxo multi-turno HITL validando sugestão pendente sem confirmação, continuação e troca de tópico. |
+| `test_unit_modulos.py` | 9 | — | Offline | Fatiamento determinístico de chunks, extração de `[[FONTE: ...]]`, prompts dos modos sem chunk (`SEM_COBERTURA_MANUAL`, `FORA_DO_DOMINIO`, `SAUDACAO_OU_VAGO`), auditoria *fail-safe* em JSON inválido, parser de classificação e defaults do `llm_factory.py` (`enable_thinking=False`). |
+| `test_hitl_rules.py` | 3 | — | Offline | Cálculo de `was_edited`/`edit_ratio` e garantia de que o Resumidor só é invocado sob demanda no escalonamento N2. |
+| `test_db_repo.py` | 5 | — | PostgreSQL | Ciclo de memória por tópico (`chat_sessions`/`chat_messages`/`copilot_traceability`), isolamento por `tenant_id`, encerramento/limpeza de estado quente, fila N2, retry transitório e acionamento/bloqueio de `fallback_llm`. |
+| `test_pipeline_db.py` | 2 | — | PostgreSQL | Paralelismo determinístico (barreira) no Turno 1, RAG sem `category_filter`, isolamento de histórico entre tópicos distintos, compactação assíncrona em background e handoff. |
+| `test_pipeline_hitl.py` | 2 | — | PostgreSQL | Fluxo multi-turno HITL validando sugestão pendente sem efetivação prematura, continuação de tópico e troca de categoria. |
+| `test_api_endpoints.py` | 4 | — | PostgreSQL | Rotas REST (`/health`, `/ready`, `/sessions`, `/close`), isolamento multi-tenant, privacidade `view=client`, WebSockets e fila do especialista. |
+| `test_agents.py` | 8 | `llm` | NVIDIA NIM | Testes parametrizados dos 4 agentes com modelos reais (triagem normal/crítica, autoatendimento com manual, *prompt injection*, auditoria N1/alucinação, handoff e compactação de tópico). |
+| `test_multiturn.py` | 1 | `llm` | PostgreSQL + NVIDIA NIM | Fluxo E2E multi-turno real validando follow-up, reutilização de cache RAG e escalonamento N2 com geração de `handoff_summary`. |
+
+* **Sem chamadas LLM (`-m "not llm"`):** `25` testes (`12` unitários offline + `13` integração com PostgreSQL/API).
+* **Com LLMs reais (`-m "llm"`):** `9` testes (`8` por agente + `1` E2E multi-turno).
+
 ---
 
 ## 2. Pré-requisitos
 
-1. Ambiente virtual ativo com as dependências instaladas (`requirements.txt`).
-2. **Para testes com banco (`test_db_repo.py`, `test_pipeline_db.py`, `test_multiturn.py`):** PostgreSQL + `pgvector` em execução:
+1. **Stack Docker ativa** (recomendado — executa dentro do container `api` sem precisar de `venv` local):
    ```bash
    docker compose up -d
    ```
-3. **Para testes com marcador `llm` (`test_agents.py`, `test_multiturn.py`):** arquivo `.env` configurado com `NVIDIA_API_KEY` válida.
+2. **Para testes com marcador `llm` (`test_agents.py`, `test_multiturn.py`):** variável `NVIDIA_API_KEY` configurada no `.env`.
 
 ---
 
 ## 3. Como Executar
 
-### Testes rápidos sem chamada de LLM (15 testes · ~1–2s)
-Ideal para rodar antes de qualquer commit ou em CI:
+### Via Docker Compose (recomendado)
+
 ```bash
-python -m pytest tests/ -v -m "not llm" -p no:warnings
+# Suíte rápida / CI (25 testes sem chamadas à NVIDIA NIM · ~3.3s)
+docker compose exec api pytest -m "not llm" -v -o cache_dir=/tmp/pytest_cache
+
+# Apenas testes unitários puros offline (12 testes)
+docker compose exec api pytest tests/test_unit_modulos.py tests/test_hitl_rules.py -v -o cache_dir=/tmp/pytest_cache
+
+# Apenas testes com LLMs reais na NVIDIA NIM (9 testes · ~51s)
+docker compose exec api pytest -m "llm" -v -o cache_dir=/tmp/pytest_cache
+
+# Suíte completa (todos os 34 testes)
+docker compose exec api pytest -v -o cache_dir=/tmp/pytest_cache
+
+# Executar um arquivo ou caso específico
+docker compose exec api pytest tests/test_db_repo.py -v -o cache_dir=/tmp/pytest_cache
+docker compose exec api pytest tests/test_db_repo.py -k "fallback" -v -o cache_dir=/tmp/pytest_cache
 ```
 
-### Apenas testes unitários puros (sem Docker nem API · 8 testes)
-```bash
-python -m pytest tests/test_unit_modulos.py -v -p no:warnings
-```
-
-### Apenas testes com LLMs reais na NVIDIA NIM (10 testes · ~35s)
-Valida aderência real dos prompts, modelos padrão e fallback:
-```bash
-python -m pytest tests/ -v -m llm -p no:warnings
-```
-
-### Suíte completa (todos os 34 testes)
-```bash
-python -m pytest tests/ -v -p no:warnings
-```
-
-### Rodar um arquivo ou teste específico
-```bash
-python -m pytest tests/test_db_repo.py -v
-python -m pytest tests/test_db_repo.py -k "fallback" -v
-```
+*(Caso prefira rodar fora do container com `venv` local ativado e PostgreSQL acessível em `localhost:5432`, substitua `docker compose exec api pytest ...` por `python -m pytest ...`.)*
 
 ---
 
 ## 4. Boas Práticas ao Adicionar Novos Testes
 
-* **Sempre marque testes que chamam a API da NVIDIA com `@pytest.mark.llm`** (registrado em `pytest.ini`), mantendo a execução `-m "not llm"` rápida e determinística.
-* **Limpe dados criados no PostgreSQL:** use IDs únicos (`uuid4()`) e chame `repo.limpar_sessao_teste(sid)` e `pipeline.shutdown()` dentro de blocos `finally:`.
-* **Testes de API / FastAPI:** quando novos arquivos (ex.: `test_api*.py`) forem adicionados após o merge do back-end, basta incluí-los na tabela da Seção 1.
+* **Separe sempre testes com LLM:** marque qualquer teste que chame a API da NVIDIA NIM com `@pytest.mark.llm` (registrado em `pytest.ini`), mantendo `-m "not llm"` rápido, barato e determinístico para CI.
+* **Garanta isolamento e limpeza no PostgreSQL:** utilize identificadores únicos (`uuid4()`) para sessões e chame `repo.limpar_sessao_teste(sid)` e `pipeline.shutdown()` em blocos `finally:`.
+* **Mantenha a tabela sincronizada:** ao adicionar novos arquivos ou casos de teste, atualize a tabela da Seção 1 e as contagens de `-m "not llm"` / `-m "llm"`.

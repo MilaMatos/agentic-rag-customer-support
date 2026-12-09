@@ -1,0 +1,218 @@
+<section class="doc-section" id="sec-rag-db">
+  <span class="section-eyebrow">05 · Dados, Vetores &amp; Persistência</span>
+  <h1>RAG &amp; Banco de Dados</h1>
+  <p class="lead">
+    Origem e curadoria da base documental, ingestão vetorial, recuperação determinística calibrada via sweep offline (<code class="inline-code">NexusRetriever</code>),
+    conexão SQLAlchemy (<code class="inline-code">psycopg v3</code>) e modelo relacional unificado no PostgreSQL + <code class="inline-code">pgvector</code>.
+  </p>
+
+  <h2>Origem do Dataset &amp; Curadoria dos Manuais Corporativos</h2>
+  <div class="callout callout-info" style="margin-bottom:16px;">
+    <div class="callout-title" style="color:var(--accent-cyan);">Separação Estrita: Dataset de Tickets ≠ Base Vetorizada</div>
+    O dataset público de tickets de suporte explorado na pesquisa inicial (armazenado em <code class="inline-code">data/cleaned/tickets.csv</code>) <strong>não é vetorizado diretamente</strong> no <code class="inline-code">pgvector</code>, pois reúne relatos brutos de clientes sem procedimentos oficiais padronizados nem políticas de escalonamento N2/N3.
+  </div>
+  <div class="grid grid-2" style="margin-bottom:20px;">
+    <div class="card">
+      <span class="pill pill-violet" style="margin-bottom:10px;">Curadoria Simulada de SOPs</span>
+      <h3>Manuais Gerados a partir das Dúvidas Reais</h3>
+      <p class="subtext">A partir da taxonomia real de categorias (<code class="inline-code">Technical</code>, <code class="inline-code">Billing</code>, <code class="inline-code">Account</code>, <code class="inline-code">Fraud</code>, <code class="inline-code">General Inquiry</code>) e das dúvidas recorrentes mapeadas no dataset, foi criada uma base estruturada (<code class="inline-code">data/knowledge_base/json/base_conhecimento_*.json</code>) simulando a documentação operacional oficial de uma empresa de ERP B2B — contendo diretrizes de autoatendimento N1 e gatilhos objetivos de escalonamento N2/N3.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-emerald" style="margin-bottom:10px;">Portabilidade para Produção</span>
+      <h3>Substituição Plug-and-Play</h3>
+      <p class="subtext">Em ambiente corporativo real, basta substituir os JSONs simulados pelos manuais oficiais da empresa (Confluence, Notion ou Zendesk Guide) mantendo os cabeçalhos <code class="inline-code">#</code> / <code class="inline-code">###</code> e reexecutar <code class="inline-code">python -m src.ingestion.vector_pipeline</code> — sem qualquer modificação no retriever ou nos 4 agentes.</p>
+    </div>
+  </div>
+
+  <h2>Ingestão, Calibração (Sweep Offline) &amp; <code class="inline-code">search_query</code></h2>
+  <div class="grid grid-2" style="margin-bottom:16px;">
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:10px;">Ingestão &amp; Leitura de Manuais</span>
+      <h3>Chunking Determinístico &amp; <code class="inline-code">manual_loader.py</code></h3>
+      <ul style="padding-left:18px; font-size:13.5px; color:var(--text-secondary); display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+        <li>Divisão por cabeçalhos com <code class="inline-code">MarkdownHeaderTextSplitter</code> nos níveis <code class="inline-code">#</code> e <code class="inline-code">###</code> (gerando IDs <code class="inline-code">MAN-XXXX-001-SEC-XX</code>).</li>
+        <li>Cada chunk é fatiado deterministicamente em <code class="inline-code">fatias["resolucao_n1"]</code> e <code class="inline-code">fatias["escalonamento"]</code> para alimentar Redator e Auditor.</li>
+        <li><code class="inline-code">manual_loader.py</code> mantém índice em cache (<code class="inline-code">@lru_cache(maxsize=1)</code>) e valida IDs pela regex <code class="inline-code">^(MAN-[A-Z0-9-]+?)(?:-SEC-(\d+))?$</code>, servindo a seção citada e o manual completo no modal da UI.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <span class="pill pill-amber" style="margin-bottom:10px;">Evidência de Calibração</span>
+      <h3>Por que <code class="inline-code">k = 1</code> e <code class="inline-code">MIN_SIMILARITY = 0.40</code>?</h3>
+      <ul style="padding-left:18px; font-size:13.5px; color:var(--text-secondary); display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+        <li><strong>Suficiência de <code class="inline-code">k = 1</code>:</strong> o sweep offline (<code class="inline-code">src/eval/metrics_det.py</code>) testou <code class="inline-code">k ∈ {1, 2}</code> e produziu métricas idênticas em todos os cortes, evitando mistura de procedimentos distintos.</li>
+        <li><strong>Corte <code class="inline-code">0.30 → 0.40</code>:</strong> reduziu falsos positivos em temas sem cobertura de <strong>4 para 1</strong> (Precisão <code class="inline-code">94,7%</code>, TN <code class="inline-code">4/5</code>), com <code class="inline-code">category_filter=None</code> para impedir que erro de categoria esconda o manual correto.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="table-wrap" style="margin-bottom:24px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Fluxo / Momento do Atendimento</th>
+          <th>Usa <code class="inline-code">search_query</code>?</th>
+          <th>Mecanismo Executado em <code class="inline-code">NexusSupportPipeline</code></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Single-Turn</strong> (<code class="inline-code">processar_ticket</code>)</td>
+          <td><span class="pill pill-emerald">Sim</span></td>
+          <td>Executa <code class="inline-code">buscar_chunks(query=triagem.search_query or pergunta_cliente)</code> com <code class="inline-code">k=1</code> e <code class="inline-code">min_similarity=0.40</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Chat HITL — Turno 1</strong> (<code class="inline-code">turno_global == 0</code>)</td>
+          <td><span class="pill pill-amber">Não (fallback)</span></td>
+          <td><code class="inline-code">_triagem_e_rag_turno1_paralelo()</code> calcula <code class="inline-code">embed_query(pergunta_cliente)</code> em paralelo ao Classificador e consulta via <code class="inline-code">buscar_chunks_por_vetor()</code> para menor latência (descarta o vetor se <code class="inline-code">SAUDACAO_OU_VAGO</code> ou <code class="inline-code">FORA_DO_DOMINIO</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>Chat HITL — Turno 2+ sem Cache</strong> (pós-saudação / novo tópico)</td>
+          <td><span class="pill pill-emerald">Sim</span></td>
+          <td>Quando <code class="inline-code">is_followup == False</code> ou há troca de categoria, usa a <code class="inline-code">search_query</code> reescrita pelo Classificador para resolver referências elípticas (ex.: <em>"qual o prazo disso?"</em>).</td>
+        </tr>
+        <tr>
+          <td><strong>Chat HITL — Turno 2+ mesmo Tópico</strong> (Cache Hit)</td>
+          <td><span class="pill pill-cyan">Cache</span></td>
+          <td>Reutiliza <code class="inline-code">chunks_em_cache</code> sem nova chamada de embedding nem query ao <code class="inline-code">pgvector</code> (<code class="inline-code">reutilizado_do_cache=True</code>).</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Explorador Interativo do Schema Relacional</h2>
+  <div class="card">
+    <div class="er-banner">
+      <div class="er-box active" data-table="chat_sessions">chat_sessions (1)</div>
+      <span style="color:var(--accent-cyan);">── 1:N ON DELETE CASCADE ──▶</span>
+      <div class="er-box" data-table="chat_messages">chat_messages (N)</div>
+      <span style="color:var(--accent-violet);">+</span>
+      <div class="er-box" data-table="copilot_traceability">copilot_traceability (N)</div>
+      <span class="pill pill-emerald">Isolamento: tenant_id</span>
+    </div>
+
+    <div class="tabs" id="schemaTabs">
+      <button class="tab-btn active" data-table="chat_sessions">chat_sessions</button>
+      <button class="tab-btn" data-table="chat_messages">chat_messages</button>
+      <button class="tab-btn" data-table="copilot_traceability">copilot_traceability</button>
+    </div>
+
+    <div id="schemaExplorer"></div>
+  </div>
+
+  <h2>Conexão SQLAlchemy, Memória por Tópico &amp; Compactação Incremental</h2>
+  <div class="grid grid-3">
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:8px;">connection.py · psycopg v3</span>
+      <h3>Pool Resiliente &amp; Índice Composto</h3>
+      <p class="subtext">Normaliza URLs legadas (<code class="inline-code">postgresql+psycopg2://</code> → <code class="inline-code">postgresql+psycopg://</code>), ativa <code class="inline-code">pool_pre_ping=True</code> contra conexões ociosas, usa <code class="inline-code">autoflush=False</code> e acelera leituras por tópico com <code class="inline-code">ix_msg_session_topic_turn (session_id, topic_category, turn_number)</code>.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-violet" style="margin-bottom:8px;">topic_contexts · Incremental</span>
+      <h3>Compactação por Ponteiro de Turno</h3>
+      <p class="subtext">Ao ultrapassar o limiar de caracteres não compactados, <code class="inline-code">confirmar_envio_db()</code> envia apenas <code class="inline-code">resumo_anterior</code> + <code class="inline-code">texto_novo</code> ao <code class="inline-code">AgenteResumo.resumir_topico()</code> no pool <code class="inline-code">_bg_executor</code> (<code class="inline-code">max_workers=4</code>), atualizando o ponteiro <code class="inline-code">ultimo_turno_topico</code> sob lock <code class="inline-code">_compactacoes_ativas</code>.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-amber" style="margin-bottom:8px;">Ciclo de Vida</span>
+      <h3>Limpeza de Estado Quente</h3>
+      <p class="subtext">Ao encerrar a sessão, os 4 campos de estado quente (<code class="inline-code">chunks_em_cache</code>, <code class="inline-code">topic_contexts</code>, <code class="inline-code">pending_suggestion</code>, <code class="inline-code">pending_client_messages</code>) são limpos, preservando integralmente <code class="inline-code">chat_messages</code> e <code class="inline-code">copilot_traceability</code>.</p>
+    </div>
+  </div>
+
+  <div class="section-pager">
+    <button class="btn" data-goto="agents">← Agentes, Skills &amp; Failover</button>
+    <button class="btn btn-primary" data-goto="api-frontend">Próximo: API, WebSockets &amp; UI →</button>
+  </div>
+</section>
+
+<script>
+(function () {
+  const { esc } = window.NexusDocs;
+// ==================== 4. RELATIONAL SCHEMA EXPLORER ====================
+      const schemaTables = {
+        chat_sessions: {
+          note: "Armazena estado vivo da sessão, buffer de coalescing, cache do tópico ativo e dossiê de handoff. Campos marcados como ESTADO QUENTE são limpos ao encerrar.",
+          cols: [
+            ["session_id", "VARCHAR(64)", "PK", "Identificador único da sessão."],
+            ["tenant_id", "VARCHAR(64)", "INDEX", "Isolamento lógico multi-tenant (default 'default')."],
+            ["customer_name / customer_external_id", "VARCHAR(255/128)", "Nullable", "Identificação do cliente na fila."],
+            ["status", "VARCHAR(24)", "INDEX", "ABERTA | AGUARDANDO_N1 | ESCALADA_N2 | ENCERRADA."],
+            ["turno_global / turnos_no_topico_atual", "INTEGER", "default 0", "Contadores de turnos efetivados."],
+            ["categoria_atual", "VARCHAR(32)", "Nullable", "Categoria ativa do tópico em andamento."],
+            ["chunks_em_cache", "JSONB", "ESTADO QUENTE", "Chunk recuperado no tópico atual para follow-ups sem nova busca vetorial."],
+            ["topic_contexts", "JSONB", "ESTADO QUENTE", "Resumos compactados em background e ponteiros por categoria."],
+            ["pending_suggestion", "JSONB", "ESTADO QUENTE", "Última SugestaoCopilotoSchema aguardando revisão do N1."],
+            ["pending_client_messages", "JSONB", "ESTADO QUENTE", "Buffer de mensagens consecutivas do cliente (Message Coalescing)."],
+            ["handoff_summary", "TEXT", "Nullable", "Dossiê de 2 linhas gerado sob demanda ao escalar para N2/N3."],
+            ["created_at / updated_at / escalated_at / closed_at", "TIMESTAMPTZ", "UTC", "Timestamps de ciclo de vida da sessão."]
+          ]
+        },
+        chat_messages: {
+          note: "Histórico definitivo das mensagens confirmadas da conversa. Possui índice composto ix_msg_session_topic_turn (session_id, topic_category, turn_number).",
+          cols: [
+            ["message_id", "VARCHAR(64)", "PK", "Identificador único da mensagem."],
+            ["session_id", "VARCHAR(64)", "FK CASCADE · INDEX", "Referência à chat_sessions.session_id."],
+            ["tenant_id", "VARCHAR(64)", "INDEX", "Isolamento multi-tenant."],
+            ["turn_number", "INTEGER", "INDEX composto", "Número do turno global da conversa."],
+            ["sender_role", "VARCHAR(16)", "Obrigatório", "CLIENT | HUMAN_N1 | SPECIALIST_N2."],
+            ["topic_category", "VARCHAR(32)", "INDEX composto", "Categoria associada para filtro de memória por tópico."],
+            ["chunk_id", "VARCHAR(64)", "Nullable", "Manual citado (MAN-...) ou tag de modo (SEM_MANUAL, AGUARDANDO_DETALHES, FORA_DO_DOMINIO)."],
+            ["content", "TEXT", "Obrigatório", "Conteúdo textual definitivo enviado no chat."],
+            ["created_at", "TIMESTAMPTZ", "UTC", "Data/hora de persistência."]
+          ]
+        },
+        copilot_traceability: {
+          note: "Trilha analítica completa do fluxo Human-in-the-Loop (HITL), taxas de edição humana, auditoria QA e snapshot JSONB integral.",
+          cols: [
+            ["suggestion_id", "VARCHAR(64)", "PK", "ID da sugestão (SUG-...)."],
+            ["session_id / tenant_id", "VARCHAR(64)", "FK CASCADE · INDEX", "Vínculo de sessão e tenant."],
+            ["ai_suggested_text / human_final_text", "TEXT", "HITL", "Texto original da IA vs. texto efetivamente enviado pelo N1."],
+            ["human_action / atendente_id", "VARCHAR(24/64)", "HITL", "ACEITA_SEM_EDICAO | EDITADA | REJEITADA_MANUAL | ESCALADA_N2."],
+            ["was_edited / edit_ratio", "BOOLEAN / FLOAT", "Métrica HITL", "Detecta edição humana e distância (1 - SequenceMatcher.ratio())."],
+            ["category / chunk_id", "VARCHAR(32/64)", "INDEX", "Chaves para dashboards e BI."],
+            ["reutilizado_do_cache", "BOOLEAN", "default false", "Indica economia de busca vetorial via chunks_em_cache."],
+            ["aprovado_auditor / redator_alucinou / requer_escalonamento", "BOOLEAN", "Auditoria QA", "Flags estruturadas do VereditoAuditorSchema."],
+            ["total_pipeline_s", "FLOAT", "Telemetria", "Latência total da geração da sugestão em segundos."],
+            ["caixa_completa", "JSONB", "Snapshot", "CaixaRastreabilidadeSchema integral (intent_type, priority, tempos)."]
+          ]
+        }
+      };
+
+      const schemaExplorer = document.getElementById("schemaExplorer");
+      function renderTable(tbl) {
+        const t = schemaTables[tbl];
+        document.querySelectorAll("[data-table]").forEach(el => {
+          el.classList.toggle("active", el.dataset.table === tbl);
+        });
+        schemaExplorer.innerHTML = `
+          <p class="subtext" style="margin-bottom:12px;">${esc(t.note)}</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Coluna</th><th>Tipo</th><th>Restrição / Tag</th><th>Descrição</th></tr>
+              </thead>
+              <tbody>
+                ${t.cols.map(([c, type, tag, desc]) => {
+                  const isHot = tag === "ESTADO QUENTE";
+                  const isMetric = tag.includes("HITL") || tag.includes("Auditoria");
+                  const pillCls = isHot ? "pill-amber" : (isMetric ? "pill-violet" : "pill-cyan");
+                  return `
+                    <tr>
+                      <td><code class="inline-code">${esc(c)}</code></td>
+                      <td class="mono" style="font-size:12px;">${esc(type)}</td>
+                      <td><span class="pill ${pillCls}">${esc(tag)}</span></td>
+                      <td>${esc(desc)}</td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+
+      document.querySelectorAll("[data-table]").forEach(el => {
+        el.addEventListener("click", () => renderTable(el.dataset.table));
+      });
+      renderTable("chat_sessions");
+})();
+</script>

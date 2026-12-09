@@ -1,0 +1,208 @@
+<section class="doc-section" id="sec-usage-guide">
+  <span class="section-eyebrow">02 · Guia de Uso &amp; Operação</span>
+  <h1>Guia de Uso (As 3 Visões do Sistema)</h1>
+  <p class="lead">
+    Passo a passo operacional para utilizar o <strong>NexusTech Support Copilot</strong> em tempo real
+    nas três interfaces web (<code class="inline-code">Cliente</code>, <code class="inline-code">Atendente N1</code> e
+    <code class="inline-code">Especialista N2/N3</code>) sincronizadas via WebSockets.
+  </p>
+
+  <h2>Acesso Rápido às 3 Visões</h2>
+  <div class="grid grid-3" style="margin-bottom:20px;">
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:8px;">Aba 1 · Cliente</span>
+      <div style="margin-bottom:6px;">
+        <a href="http://localhost:5173/?role=client" target="_blank" rel="noopener noreferrer" class="mono" style="font-size:12.5px; color:var(--accent-cyan); text-decoration:none;">http://localhost:5173/?role=client ↗</a>
+      </div>
+      <p class="subtext">Simula o cliente B2B abrindo chamado, enviando mensagens em rajada e encerrando ou aguardando transferência.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-indigo" style="margin-bottom:8px;">Aba 2 · Atendente N1</span>
+      <div style="margin-bottom:6px;">
+        <a href="http://localhost:5173/?role=agent" target="_blank" rel="noopener noreferrer" class="mono" style="font-size:12.5px; color:var(--accent-indigo); text-decoration:none;">http://localhost:5173/?role=agent ↗</a>
+      </div>
+      <p class="subtext">Painel HITL com rascunhos da IA, painel <em>Why This Response?</em>, abertura do manual e botão de escalonamento.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-amber" style="margin-bottom:8px;">Aba 3 · Especialista N2/N3</span>
+      <div style="margin-bottom:6px;">
+        <a href="http://localhost:5173/?role=specialist" target="_blank" rel="noopener noreferrer" class="mono" style="font-size:12.5px; color:var(--accent-amber); text-decoration:none;">http://localhost:5173/?role=specialist ↗</a>
+      </div>
+      <p class="subtext">Fila exclusiva de tickets escalados com <code class="inline-code">handoff_summary</code>, motivo do Auditor e chat direto.</p>
+    </div>
+  </div>
+
+  <h2>Manual Interativo por Perfil</h2>
+  <div class="card" style="margin-bottom:24px;">
+    <div class="tabs" id="usageTabs">
+      <button class="tab-btn active" data-usage="client">1. Visão do Cliente</button>
+      <button class="tab-btn" data-usage="agent">2. Visão do Atendente N1</button>
+      <button class="tab-btn" data-usage="specialist">3. Visão do Especialista N2/N3</button>
+    </div>
+    <div id="usagePanel"></div>
+  </div>
+
+  <h2>Resumo de Permissões por Perfil e Estado</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Ação na Interface</th>
+          <th>Cliente</th>
+          <th>Atendente N1</th>
+          <th>Especialista N2/N3</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Enviar mensagens em <code class="inline-code">ABERTA</code> / <code class="inline-code">AGUARDANDO_N1</code></strong></td>
+          <td><span class="pill pill-emerald">Permitido</span></td>
+          <td><span class="pill pill-emerald">Via /confirm</span></td>
+          <td><span class="pill pill-rose">Bloqueado (409)</span></td>
+        </tr>
+        <tr>
+          <td><strong>Ver sugestão da IA, score RAG e Auditoria</strong></td>
+          <td><span class="pill pill-rose">Oculto</span></td>
+          <td><span class="pill pill-emerald">Visível</span></td>
+          <td><span class="pill pill-cyan">Dossiê + Manual</span></td>
+        </tr>
+        <tr>
+          <td><strong>Abrir <code class="inline-code">ManualModal</code> pelo badge <code class="inline-code">MAN-...</code></strong></td>
+          <td><span class="pill pill-rose">Oculto</span></td>
+          <td><span class="pill pill-emerald">Permitido</span></td>
+          <td><span class="pill pill-emerald">Permitido</span></td>
+        </tr>
+        <tr>
+          <td><strong>Transferir sessão para <code class="inline-code">ESCALADA_N2</code></strong></td>
+          <td>—</td>
+          <td><span class="pill pill-emerald">Via /confirm ou /escalate</span></td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td><strong>Conversar e resolver em <code class="inline-code">ESCALADA_N2</code></strong></td>
+          <td><span class="pill pill-emerald">Permitido</span></td>
+          <td><span class="pill pill-rose">Bloqueado (403)</span></td>
+          <td><span class="pill pill-emerald">Posse Total</span></td>
+        </tr>
+        <tr>
+          <td><strong>Encerrar atendimento</strong></td>
+          <td><span class="pill pill-emerald">Qualquer status ativo</span></td>
+          <td><span class="pill pill-emerald">Apenas antes de escalar</span></td>
+          <td><span class="pill pill-emerald">Via /resolve em N2</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section-pager">
+    <button class="btn" data-goto="overview">← Visão Geral</button>
+    <button class="btn btn-primary" data-goto="architecture">Próximo: Arquitetura &amp; Fluxos →</button>
+  </div>
+</section>
+
+<script>
+(function () {
+  const views = {
+    client: {
+      badge: "Visão Cliente · /?role=client",
+      pill: "pill-cyan",
+      title: "Experiência Limpa e Isolada para o Usuário Final",
+      summary: 'O cliente visualiza apenas a conversa confirmada e suas próprias mensagens recém-enviadas — nunca rascunhos da IA, pontuações do RAG, jargões internos ou o <code class="inline-code">handoff_summary</code>.',
+      steps: [
+        'Informe o nome do cliente (e ID externo opcional) para criar uma nova sessão (<code class="inline-code">POST /api/v1/sessions</code>).',
+        'Envie uma ou várias mensagens consecutivas (ex.: <em>"olá"</em>, <em>"bom dia"</em>, <em>"quero acessar minha fatura e baixá-la"</em>). O sistema agrupa a rajada automaticamente via <strong>Message Coalescing</strong> (<code class="inline-code">2,5s</code>).',
+        'Acompanhe indicadores de digitação em tempo real (<code class="inline-code">agent.typing</code> / <code class="inline-code">specialist.typing</code>) via WebSocket <code class="inline-code">/ws/client/{session_id}</code>.',
+        'Caso o atendimento seja escalado para N2/N3, o cliente recebe apenas o aviso cordial de transferência (sem metadados internos) e continua no mesmo chat com o especialista.',
+        'A qualquer momento enquanto a sessão estiver ativa, o cliente pode finalizar o chamado pelo botão <strong>Encerrar Chat</strong> (<code class="inline-code">POST /client-close</code>).'
+      ],
+      images: [
+        {
+          src: "./assets/tela-cliente.png",
+          alt: "Interface da Visão do Cliente mostrando mensagens, aviso de transferência e continuidade com o Especialista N2",
+          caption: "Visão do Cliente (/?role=client): fluxo completo do atendimento N1 até a transferência e continuidade com o Especialista N2."
+        }
+      ]
+    },
+    agent: {
+      badge: "Visão Atendente N1 · /?role=agent",
+      pill: "pill-indigo",
+      title: "Operação Human-in-the-Loop (HITL) com Rastreabilidade",
+      summary: "Toda sugestão do copiloto chega ao painel do N1 acompanhada de categoria, alerta de escalonamento, explicação do Auditor e badge clicável do manual consultado.",
+      steps: [
+        'Selecione uma sessão ativa na fila lateral (<em>Open</em>, <em>Escalated</em> ou <em>Closed</em>) e acompanhe em tempo real as mensagens do cliente.',
+        'Aguarde o copiloto gerar a resposta: o rascunho da IA preenche o editor junto com o painel lateral <em>Why This Response?</em> (análise do Auditor, categoria, <code class="inline-code">RAG Chunk ID</code> e cache semântico).',
+        'Clique no badge <code class="inline-code">MAN-XXXX-001-SEC-XX</code> para abrir o <code class="inline-code">ManualModal</code> e conferir a <strong>Seção Citada</strong> ou o <strong>Manual Completo</strong> antes de responder.',
+        'Escolha a ação humana: Aprovar sem edição (<code class="inline-code">ACEITA_SEM_EDICAO</code>), Editar o texto (<code class="inline-code">EDITADA</code>), Escrever manualmente (<code class="inline-code">REJEITADA_MANUAL</code>) ou Escalar (<code class="inline-code">ESCALADA_N2</code>).',
+        'Use o botão <strong>Escalate to N2</strong> a qualquer momento (com mensagem de aviso opcional) via escalonamento livre (<code class="inline-code">POST /escalate</code>); após escalar, a conversa fica em modo somente leitura para o N1.'
+      ],
+      images: [
+        {
+          src: "./assets/tela-atendente-n1.png",
+          alt: "Interface do Atendente N1 com caixa de entrada, editor de sugestão, painel Why This Response? e badge RAG Chunk ID",
+          caption: "1. Atendimento N1 ativo: fila lateral, sugestão editável do copiloto, análise do Auditor e acesso clicável ao manual (RAG Chunk ID)."
+        },
+        {
+          src: "./assets/tela-atendente-n1-escalando-para-especialista.png",
+          alt: "Interface do Atendente N1 após escalonamento para N2, mostrando status ESCALADA_N2 e barra de somente leitura",
+          caption: "2. Pós-escalonamento (ESCALADA_N2): aviso enviado ao cliente, ticket movido para a aba Escalated e chat travado em somente leitura para o N1."
+        }
+      ]
+    },
+    specialist: {
+      badge: "Visão Especialista N2/N3 · /?role=specialist",
+      pill: "pill-amber",
+      title: "Passagem de Bastão Estruturada e Atendimento Direto",
+      summary: 'Recebe apenas tickets efetivamente escalados (<code class="inline-code">ESCALADA_N2</code>), eliminando triagem repetitiva com o resumo executivo de 2 linhas gerado pelo Agente Resumidor.',
+      steps: [
+        'Abra a fila dedicada (<code class="inline-code">GET /api/v1/specialist/queue</code>) para visualizar os tickets em <code class="inline-code">ESCALADA_N2</code> com contagem de turnos e categoria.',
+        'Inspecione o <strong>Escalation Dossier</strong> lateral: <code class="inline-code">handoff_summary</code> (<em>Ação Tomada</em> + <em>Próximo Passo</em>), <em>Auditor Escalation Reason</em> e dados do cliente.',
+        'Clique no <code class="inline-code">Manual Chunk ID</code> citado para abrir o <code class="inline-code">ManualModal</code> e revisar a seção utilizada ou o manual completo.',
+        'Converse diretamente com o cliente via <code class="inline-code">POST /api/v1/specialist/sessions/{id}/messages</code> — nesta fase o campo de resposta é livre (sem sugestão N1) e o N1 fica bloqueado (<code class="inline-code">HTTP 403</code>).',
+        'Ao concluir o atendimento, clique em <strong>Resolve Ticket</strong> (<code class="inline-code">POST /resolve</code>) para encerrar a sessão e limpar o estado quente no PostgreSQL.'
+      ],
+      images: [
+        {
+          src: "./assets/tela-especialista-n2.png",
+          alt: "Interface do Especialista N2/N3 com fila escalada, chat direto e painel Escalation Dossier",
+          caption: "Visão do Especialista N2/N3 (/?role=specialist): fila de chamados escalados, dossiê completo com handoff_summary, manual clicável e resposta direta ao cliente."
+        }
+      ]
+    }
+  };
+
+  const panel = document.getElementById("usagePanel");
+  function renderUsage(key) {
+    const v = views[key];
+    const galleryHtml = v.images.map(img => `
+      <figure class="shot-placeholder" style="padding:14px; border-style:solid;">
+        <a href="${img.src}" target="_blank" rel="noopener noreferrer" title="Abrir imagem em tamanho original">
+          <img src="${img.src}" alt="${img.alt}" loading="lazy" />
+        </a>
+        <figcaption class="subtext" style="margin-top:10px; font-size:12.5px;">
+          ${img.caption} <span class="mono" style="color:var(--accent-cyan);">(clique para ampliar)</span>
+        </figcaption>
+      </figure>
+    `).join("");
+
+    panel.innerHTML = `
+      <div style="margin-bottom:10px;">
+        <span class="pill ${v.pill}">${v.badge}</span>
+      </div>
+      <h3 style="font-size:17px; margin-bottom:6px;">${v.title}</h3>
+      <p class="subtext" style="margin-bottom:14px;">${v.summary}</p>
+      <ol class="step-list">
+        ${v.steps.map((s, i) => `<li><span class="step-num">${i + 1}</span><span>${s}</span></li>`).join("")}
+      </ol>
+      ${galleryHtml}
+    `;
+  }
+
+  document.querySelectorAll("[data-usage]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-usage]").forEach(b => b.classList.toggle("active", b === btn));
+      renderUsage(btn.dataset.usage);
+    });
+  });
+  renderUsage("client");
+})();
+</script>

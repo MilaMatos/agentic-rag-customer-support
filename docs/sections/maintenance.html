@@ -1,0 +1,156 @@
+<section class="doc-section" id="sec-maintenance">
+  <span class="section-eyebrow">07 · Runbook Operacional</span>
+  <h1>Manutenção &amp; Operação</h1>
+  <p class="lead">
+    Comandos prontos para subir, pausar, atualizar manuais, editar Skills, ajustar modelos LLM e aplicar migrações sem perder dados do volume <code class="inline-code">pgdata</code>.
+  </p>
+
+  <h2>Variáveis de Ambiente</h2>
+  <div class="table-wrap" style="margin-bottom:24px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Variável</th>
+          <th>Obrigatória</th>
+          <th>Padrão</th>
+          <th>Uso</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code class="inline-code">NVIDIA_API_KEY</code></td><td><span class="pill pill-rose">Sim</span></td><td>—</td><td>Autenticação LLMs e embeddings na NVIDIA NIM.</td></tr>
+        <tr><td><code class="inline-code">NVIDIA_BASE_URL</code></td><td>Não</td><td><code class="inline-code" style="font-size:11.5px;">https://integrate.api.nvidia.com/v1</code></td><td>Endpoint OpenAI-compatible em <code class="inline-code">llm_factory.py</code>.</td></tr>
+        <tr><td><code class="inline-code">DATABASE_URL</code></td><td>Não</td><td><code class="inline-code" style="font-size:11.5px;">postgresql+psycopg://admin:adminpassword@localhost:5432/nexus_knowledge</code></td><td>Conexão SQLAlchemy (no Docker usa <code class="inline-code">@pgvector:5432</code>).</td></tr>
+        <tr><td><code class="inline-code">COPILOT_DEBOUNCE_SECONDS</code></td><td>Não</td><td><code class="inline-code">2.5</code></td><td>Janela de debounce em <code class="inline-code">routes.py</code> (<code class="inline-code">0</code> desativa espera).</td></tr>
+        <tr><td><code class="inline-code">CORS_ORIGINS</code></td><td>Não</td><td><code class="inline-code">*</code></td><td>Origens permitidas separadas por vírgula em <code class="inline-code">main.py</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Operação Docker &amp; Encerramento Seguro</h2>
+  <div class="grid grid-2" style="margin-bottom:14px;">
+    <div class="card">
+      <h3>Quickstart (Primeira Execução)</h3>
+      <div class="code-block">
+        <div class="code-header"><span>bash · Subir stack + banco + embeddings</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre>cp .env.example .env
+docker compose up -d --build
+docker compose exec api python -c "from src.db.connection import criar_tabelas; criar_tabelas()"
+docker compose exec api python -m src.ingestion.vector_pipeline</pre>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Encerrar ou Pausar com Segurança</h3>
+      <div class="code-block">
+        <div class="code-header"><span>bash · Preserva o volume pgdata</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre># Encerra containers mantendo banco e vetores intactos
+docker compose down
+
+# Ou pausa mantendo os containers criados
+docker compose stop
+docker compose start</pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout callout-danger">
+    <div class="callout-title" style="color:var(--accent-rose);">⚠ Atenção: nunca rode <code class="inline-code">docker compose down -v</code> por engano</div>
+    A flag <code class="inline-code">-v</code> apaga permanentemente o volume <code class="inline-code">pgdata</code>, exigindo recriar todas as tabelas e reexecutar a ingestão dos embeddings na NVIDIA NIM.
+  </div>
+
+  <h2>Guias de Modificação</h2>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>1. Editar uma Skill (<code class="inline-code">SKILL.md</code>)</h3>
+      <p class="subtext" style="margin-bottom:8px;">
+        Mantenha <code class="inline-code">name</code> igual ao nome da pasta pai, coloque campos extras em <code class="inline-code">metadata:</code> e use <strong>aspas duplas</strong> em valores com <code class="inline-code">:</code> ou <code class="inline-code">[</code> (ex.: <code class="inline-code">"[[FONTE: ...]]"</code>). Reinicie a API para renovar o <code class="inline-code">@lru_cache</code>:
+      </p>
+      <div class="code-block">
+        <div class="code-header"><span>bash · Reiniciar e validar YAML</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre>docker compose restart api
+docker compose exec api python -c "from src.agents.skill_loader import carregar_metadados_skill; print({a: carregar_metadados_skill(a) for a in ('classifier','redactor','auditor','summarizer')})"</pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>2. Adicionar ou Atualizar Manuais</h3>
+      <p class="subtext" style="margin-bottom:8px;">
+        Edite ou crie arquivos <code class="inline-code">data/knowledge_base/json/base_conhecimento_*.json</code> com cabeçalhos <code class="inline-code">#</code> e <code class="inline-code">###</code>, reingira os vetores e reinicie a API para atualizar o cache do <code class="inline-code">manual_loader.py</code>:
+      </p>
+      <div class="code-block">
+        <div class="code-header"><span>bash · Reingestão vetorial + reload</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre>docker compose exec api python -m src.ingestion.vector_pipeline
+docker compose restart api</pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>3. Trocar Modelos LLM ou Timeouts</h3>
+      <p class="subtext" style="margin-bottom:8px;">
+        Centralizado em <code class="inline-code">src/agents/llm_factory.py</code> (<code class="inline-code">MODEL_DEFAULTS</code> e <code class="inline-code">DEFAULT_AGENT_MODELS</code>). Em benchmarks, use override em runtime sem alterar os defaults:
+      </p>
+      <div class="code-block">
+        <div class="code-header"><span>python · Override pontual na pipeline</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre>pipeline = NexusSupportPipeline(
+    model_config={"redactor": "nvidia/nemotron-3.5-lightning-30b-a3b"}
+)</pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>4. Migração <code class="inline-code">ALTER TABLE</code> no PostgreSQL</h3>
+      <p class="subtext" style="margin-bottom:8px;">
+        Como <code class="inline-code">create_all()</code> não adiciona colunas em tabelas já criadas, aplique migrações diretamente no container <code class="inline-code">pgvector</code>:
+      </p>
+      <div class="code-block">
+        <div class="code-header"><span>bash · Exemplo: pending_client_messages JSONB</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre>docker compose exec pgvector sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}" -c "ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS pending_client_messages JSONB;"'
+docker compose restart api</pre>
+      </div>
+    </div>
+  </div>
+
+  <h2>Troubleshooting Rápido</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Sintoma</th>
+          <th>Causa Provável</th>
+          <th>Solução</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code class="inline-code">yaml.scanner.ScannerError</code></td>
+          <td>Valor com <code class="inline-code">:</code> ou <code class="inline-code">[</code> sem aspas no frontmatter de um <code class="inline-code">SKILL.md</code>.</td>
+          <td>Envolver o valor em aspas duplas no cabeçalho YAML e reiniciar <code class="inline-code">api</code>.</td>
+        </tr>
+        <tr>
+          <td><code class="inline-code">UndefinedColumn</code> no Postgres</td>
+          <td>Nova coluna em <code class="inline-code">src/db/models.py</code> não migrada no volume antigo.</td>
+          <td>Rodar <code class="inline-code">ALTER TABLE ... ADD COLUMN IF NOT EXISTS</code> no container <code class="inline-code">pgvector</code>.</td>
+        </tr>
+        <tr>
+          <td><code class="inline-code">Cannot find module 'tailwindcss'</code></td>
+          <td>Dependências dev desatualizadas no container <code class="inline-code">frontend</code>.</td>
+          <td>Executar <code class="inline-code">docker compose up -d --build frontend</code> ou <code class="inline-code">npm install</code>.</td>
+        </tr>
+        <tr>
+          <td>Sugestão demorando ou descartada no chat</td>
+          <td>Rajadas reiniciando o debounce (<code class="inline-code">2.5s</code>) ou timeout do modelo primário acionando fallback.</td>
+          <td>Conferir <code class="inline-code">docker compose logs -f api</code> para logs <code class="inline-code">[FALLBACK]</code> / <code class="inline-code">[RETRY]</code> e ajustar <code class="inline-code">COPILOT_DEBOUNCE_SECONDS</code> se necessário.</td>
+        </tr>
+        <tr>
+          <td><code class="inline-code">MANUAL_NOT_FOUND (404)</code></td>
+          <td>Clique em badge de modo (<code class="inline-code">AGUARDANDO_DETALHES</code>, <code class="inline-code">SEM_MANUAL</code>, <code class="inline-code">FORA_DO_DOMINIO</code>) ou cache antigo.</td>
+          <td>Badges de modo não são manuais JSON; para manuais novos, execute <code class="inline-code">docker compose restart api</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section-pager">
+    <button class="btn" data-goto="api-frontend">← API, WebSockets &amp; UI</button>
+    <button class="btn btn-primary" data-goto="evaluation">Próximo: Testes &amp; Benchmark →</button>
+  </div>
+</section>

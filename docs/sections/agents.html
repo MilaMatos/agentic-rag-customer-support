@@ -1,0 +1,513 @@
+<section class="doc-section" id="sec-agents">
+<span class="section-eyebrow">04 · Engenharia de IA &amp; Resiliência</span>
+          <h1>Agentes, Skills &amp; Failover</h1>
+          <p class="lead">
+            Todos os modelos operam via <strong>NVIDIA NIM</strong> com <code class="inline-code">enable_thinking=False</code>,
+            <code class="inline-code">context_window_size=32768</code> e <code class="inline-code">max_retries=0</code> no cliente HTTP,
+            centralizando a política de failover em <code class="inline-code">src/agents/retry.py</code>.
+          </p>
+
+                    <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:32px 0 12px;">
+            <h2 style="margin:0;">Arquitetura Funcional dos 4 Agentes (Objetivo, Entradas &amp; Saídas)</h2>
+            <button class="btn btn-sm" id="toggleAllAgentsBtn" type="button">Expandir todos</button>
+          </div>
+          <p class="subtext" style="margin-bottom:14px;">
+            Clique em qualquer agente para abrir sua especificação técnica direta — objetivo operacional, momento de disparo, entradas recebidas e contrato de saída — antes dos parâmetros de modelo LLM.
+          </p>
+
+          <div class="accordion" id="agentRoleAccordion" style="margin-bottom:28px;">
+            <!-- 1. Classificador -->
+            <div class="acc-item open" style="border-left:3px solid var(--accent-violet);">
+              <button class="acc-trigger agent-acc-trigger" type="button">
+                <span style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                  <span class="pill pill-violet">01 · Classificador</span>
+                  <strong>AgenteClassificador</strong>
+                  <code class="inline-code">src/agents/classifier/</code>
+                  <span class="subtext" style="font-weight:400;">— Triagem de intenção, categoria BI, continuidade e query semântica</span>
+                </span>
+                <span class="acc-chevron">▼</span>
+              </button>
+              <div class="acc-body">
+                <div class="grid grid-2" style="margin-bottom:12px;">
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-violet" style="margin-bottom:6px;">Objetivo &amp; Disparo</span>
+                    <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                      Porta de entrada cognitiva executada em <strong>100% dos turnos</strong> (em paralelo ao embedding especulativo no Turno 1 do chat HITL; sequencial nos turnos 2+). Determina se a demanda é suporte legítimo do ERP (<code class="inline-code">SUPORTE_VALIDO</code>), cumprimento/vago/encerramento (<code class="inline-code">SAUDACAO_OU_VAGO</code>) ou fora de escopo/ataque (<code class="inline-code">FORA_DO_DOMINIO</code>), além de sinalizar quebra de tópico (<code class="inline-code">is_followup: false</code>) para invalidar o cache RAG.
+                    </p>
+                  </div>
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-cyan" style="margin-bottom:6px;">Entradas (Inputs)</span>
+                    <ul style="padding-left:18px; font-size:13px; color:var(--text-primary); display:flex; flex-direction:column; gap:5px; margin-top:4px;">
+                      <li><code class="inline-code">MENSAGEM_ATUAL_DO_CLIENTE</code>: texto do turno ou bloco concatenado com <code class="inline-code">\n</code> pelo <em>Message Coalescing</em>.</li>
+                      <li><code class="inline-code">HISTORICO_RECENTE_DA_SESSAO</code> <em>(opcional, Turnos 2+)</em>: até 4 mensagens recentes acompanhadas da <code class="inline-code">Categoria Anterior</code> ativa.</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                  <span class="pill pill-emerald" style="margin-bottom:6px;">Saída (Output) &amp; Consumo Downstream</span>
+                  <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                    JSON estrito validado por <code class="inline-code">extrair_json_classificacao()</code> no contrato <code class="inline-code">TicketClassification</code>:
+                    <code class="inline-code">intent_type</code>, <code class="inline-code">category</code>, <code class="inline-code">priority</code> (<code class="inline-code">Baixa→Critica</code>), <code class="inline-code">initial_level</code> (<code class="inline-code">N1/N2/N3</code>), <code class="inline-code">triage_justification</code>, <code class="inline-code">is_followup</code> e <code class="inline-code">search_query</code> (reescrita autossuficiente para o <code class="inline-code">pgvector</code> ou <code class="inline-code">""</code> fora de <code class="inline-code">SUPORTE_VALIDO</code>). Consumido pelo <code class="inline-code">NexusSupportPipeline</code> para decidir entre pular o RAG, usar cache ou buscar novo chunk.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Redator N1 -->
+            <div class="acc-item" style="border-left:3px solid var(--accent-cyan);">
+              <button class="acc-trigger agent-acc-trigger" type="button">
+                <span style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                  <span class="pill pill-cyan">02 · Redator N1</span>
+                  <strong>AgenteRedatorN1</strong>
+                  <code class="inline-code">src/agents/redactor/</code>
+                  <span class="subtext" style="font-weight:400;">— Redação da resposta ao cliente ancorada no manual e no modo do turno</span>
+                </span>
+                <span class="acc-chevron">▼</span>
+              </button>
+              <div class="acc-body">
+                <div class="grid grid-2" style="margin-bottom:12px;">
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-cyan" style="margin-bottom:6px;">Objetivo &amp; Disparo</span>
+                    <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                      Executado em todo turno após a definição determinística de <code class="inline-code">modo_turno</code>. Produz a mensagem sugerida em PT-BR para revisão HITL do Atendente N1, mantendo tom empático, zero jargão interno e fidelidade estrita à base de conhecimento (rejeitando chunks semanticamente irrelevantes). Se reprovado pelo Auditor, executa até <strong>1 reescrita silenciosa</strong>.
+                    </p>
+                  </div>
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-indigo" style="margin-bottom:6px;">Entradas (Inputs)</span>
+                    <ul style="padding-left:18px; font-size:13px; color:var(--text-primary); display:flex; flex-direction:column; gap:5px; margin-top:4px;">
+                      <li><code class="inline-code">BASE_DE_CONHECIMENTO_E_MODO</code>: <code class="inline-code">[MODO: ...]</code> ou <code class="inline-code">[Chunk_ID]</code> fatiado em <code class="inline-code">DIRETRIZES_DE_AUTOATENDIMENTO</code> e <code class="inline-code">GATILHOS_DE_ESCALONAMENTO_INTERNO</code>.</li>
+                      <li><code class="inline-code">HISTORICO_RECENTE</code> <em>(opcional)</em>: contexto isolado do tópico ativo (em <code class="inline-code">SUPORTE_VALIDO</code>) ou histórico recente (modos sem RAG).</li>
+                      <li><code class="inline-code">CORRECAO_DO_AUDITOR</code> <em>(opcional)</em>: <code class="inline-code">feedback_correcao</code> na 2ª tentativa (sigiloso).</li>
+                      <li><code class="inline-code">MENSAGEM_ATUAL_DO_CLIENTE</code>: última mensagem/rajada do usuário.</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                  <span class="pill pill-emerald" style="margin-bottom:6px;">Saída (Output) &amp; Consumo Downstream</span>
+                  <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                    Texto natural em Português do Brasil seguido da tag obrigatória <code class="inline-code">[[FONTE: ...]]</code> (<code class="inline-code">Chunk_ID</code>, <code class="inline-code">AGUARDANDO_DETALHES</code>, <code class="inline-code">SEM_MANUAL</code> ou <code class="inline-code">FORA_DO_DOMINIO</code>). O parser <code class="inline-code">separar_mensagem_e_fonte()</code> divide a saída em <code class="inline-code">mensagem_cliente</code> (limpa, salva em <code class="inline-code">AtendimentoRedatorSchema</code> para a UI) e <code class="inline-code">texto_completo_auditoria</code> (com a tag, enviado ao Auditor).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. Auditor QA -->
+            <div class="acc-item" style="border-left:3px solid var(--accent-amber);">
+              <button class="acc-trigger agent-acc-trigger" type="button">
+                <span style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                  <span class="pill pill-amber">03 · Auditor QA</span>
+                  <strong>AgenteAuditorQualidade</strong>
+                  <code class="inline-code">src/agents/auditor/</code>
+                  <span class="subtext" style="font-weight:400;">— Validação anti-alucinação, checagem de fonte e decisão de escalonamento</span>
+                </span>
+                <span class="acc-chevron">▼</span>
+              </button>
+              <div class="acc-body">
+                <div class="grid grid-2" style="margin-bottom:12px;">
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-amber" style="margin-bottom:6px;">Objetivo &amp; Disparo</span>
+                    <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                      Camada de QA executada imediatamente após cada geração do Redator (até 2 iterações). Valida aderência ao manual, cobertura semântica real do chunk, ausência de jargão proibido/alucinação, resistência a <em>prompt injection</em> e se um gatilho N2/N3 já foi explicitamente declarado no turno atual (nunca por condição futura hipotética).
+                    </p>
+                  </div>
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-indigo" style="margin-bottom:6px;">Entradas (Inputs)</span>
+                    <ul style="padding-left:18px; font-size:13px; color:var(--text-primary); display:flex; flex-direction:column; gap:5px; margin-top:4px;">
+                      <li><code class="inline-code">REGRAS_OFICIAIS_E_MODO</code>: <code class="inline-code">[MODO: ...]</code> ou fatias oficiais <code class="inline-code">DIRETRIZES_N1</code> e <code class="inline-code">REGRAS_DE_ESCALONAMENTO_N2_N3</code>.</li>
+                      <li><code class="inline-code">HISTORICO_RECENTE</code> <em>(opcional)</em>: verifica se o cliente já executou os passos N1 sem resolução.</li>
+                      <li><code class="inline-code">MENSAGEM_ATUAL_DO_CLIENTE</code>: relato original do cliente.</li>
+                      <li><code class="inline-code">RASCUNHO_DO_REDATOR</code>: texto completo com <code class="inline-code">[[FONTE: ...]]</code> a ser auditado.</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                  <span class="pill pill-emerald" style="margin-bottom:6px;">Saída (Output) &amp; Consumo Downstream</span>
+                  <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                    JSON estrito validado pelo parser <em>fail-safe</em> <code class="inline-code">extrair_json_auditoria()</code> em <code class="inline-code">VereditoAuditorSchema</code>:
+                    <code class="inline-code">analise_raciocinio</code>, <code class="inline-code">aprovado_para_envio</code>, <code class="inline-code">redator_alucinou</code>, <code class="inline-code">citou_fonte</code>, <code class="inline-code">requer_escalonamento</code> e <code class="inline-code">feedback_correcao</code>. Se reprovado na 1ª tentativa, dispara a reescrita no Redator; ao final, alimenta o <code class="inline-code">alerta_escalonamento</code> e o painel <em>Why This Response?</em> no N1.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Resumidor -->
+            <div class="acc-item" style="border-left:3px solid var(--accent-emerald);">
+              <button class="acc-trigger agent-acc-trigger" type="button">
+                <span style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                  <span class="pill pill-emerald">04 · Resumidor</span>
+                  <strong>AgenteResumo</strong>
+                  <code class="inline-code">src/agents/summarizer/</code>
+                  <span class="subtext" style="font-weight:400;">— Síntese dual-mode para handoff N2/N3 e compactação de memória por tópico</span>
+                </span>
+                <span class="acc-chevron">▼</span>
+              </button>
+              <div class="acc-body">
+                <div class="grid grid-2" style="margin-bottom:12px;">
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-emerald" style="margin-bottom:6px;">Objetivo &amp; Disparo (Sob Demanda / Background)</span>
+                    <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                      <strong>Não executa</strong> durante a geração padrão de sugestões N1. Atua em dois momentos distintos: <strong>(1) Modo Handoff</strong>, sob demanda quando o N1 confirma <code class="inline-code">ESCALADA_N2</code> ou aciona <code class="inline-code">POST /escalate</code>; e <strong>(2) Modo Compactação</strong>, assincronamente em background (<code class="inline-code">_bg_executor</code>) após <code class="inline-code">confirmar_envio_db()</code> quando um tópico excede o limiar de caracteres não compactados.
+                    </p>
+                  </div>
+                  <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                    <span class="pill pill-indigo" style="margin-bottom:6px;">Entradas (Inputs por Modo)</span>
+                    <ul style="padding-left:18px; font-size:13px; color:var(--text-primary); display:flex; flex-direction:column; gap:5px; margin-top:4px;">
+                      <li><strong>Handoff:</strong> <code class="inline-code">TRANSCRICAO_OU_MENSAGEM</code> (histórico completo da sessão + turno final ou aviso de transferência).</li>
+                      <li><strong>Compactação:</strong> <code class="inline-code">RESUMO_ANTERIOR</code> (armazenado em <code class="inline-code">topic_contexts</code>) + <code class="inline-code">NOVAS_MENSAGENS_DO_TOPICO</code> desde o último ponteiro de turno.</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="card" style="padding:14px; background:var(--bg-surface-2); box-shadow:none;">
+                  <span class="pill pill-cyan" style="margin-bottom:6px;">Saída (Output) &amp; Consumo Downstream</span>
+                  <p class="subtext" style="color:var(--text-primary); margin-top:4px;">
+                    Texto limpo por <code class="inline-code">limpar_texto_resumo()</code> com guarda contra <em>memory poisoning</em>: no <strong>Modo Handoff</strong>, gera dossiê executivo em 2 linhas (<code class="inline-code">- Ação Tomada:</code> e <code class="inline-code">- Próximo Passo:</code>) salvo em <code class="inline-code">chat_sessions.handoff_summary</code> para o Especialista N2/N3; no <strong>Modo Compactação</strong>, gera 1 parágrafo factual (2–4 frases) persistido em <code class="inline-code">chat_sessions.topic_contexts</code> com o ponteiro <code class="inline-code">ultimo_turno_topico</code>.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <h2>System Card dos 4 Agentes</h2>
+          <div class="table-wrap" style="margin-bottom:20px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Agente</th>
+                  <th>Modelo Primário</th>
+                  <th>Modelo Fallback</th>
+                  <th>Temp</th>
+                  <th>Tokens</th>
+                  <th>Timeout</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>1. Classificador</strong><br/><span class="subtext mono">classifier/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3-ultra-550b-a55b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-lightning-30b-a3b</code> <span class="subtext">(20s)</span></td>
+                  <td class="mono">0.0</td>
+                  <td class="mono">2048</td>
+                  <td><span class="pill pill-indigo">25s</span></td>
+                </tr>
+                <tr>
+                  <td><strong>2. Redator N1</strong><br/><span class="subtext mono">redactor/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-super-vl-120b-a12b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-lightning-30b-a3b</code> <span class="subtext">(20s)</span></td>
+                  <td class="mono">0.1</td>
+                  <td class="mono">2048</td>
+                  <td><span class="pill pill-indigo">25s</span></td>
+                </tr>
+                <tr>
+                  <td><strong>3. Auditor QA</strong><br/><span class="subtext mono">auditor/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-super-vl-120b-a12b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3-ultra-550b-a55b</code> <span class="subtext">(25s)</span></td>
+                  <td class="mono">0.0</td>
+                  <td class="mono">2048</td>
+                  <td><span class="pill pill-indigo">25s</span></td>
+                </tr>
+                <tr>
+                  <td><strong>4. Resumidor</strong><br/><span class="subtext mono">summarizer/</span></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-bolt-e4b</code></td>
+                  <td><code class="inline-code">nvidia/nemotron-3.5-lightning-30b-a3b</code> <span class="subtext">(20s)</span></td>
+                  <td class="mono">0.0</td>
+                  <td class="mono">1024</td>
+                  <td><span class="pill pill-emerald">15s</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2>Inspetor Interativo de Skills (<code class="inline-code">SKILL.md</code>)</h2>
+          <p class="subtext" style="margin-bottom:14px;">
+            O <code class="inline-code">skill_loader.py</code> usa <code class="inline-code">yaml.safe_load</code> + <code class="inline-code">@lru_cache(maxsize=8)</code> para separar metadados de governança do corpo Markdown enviado ao LLM.
+          </p>
+          <div class="card">
+            <div class="tabs" id="skillTabs">
+              <button class="tab-btn active" data-skill="classifier">classifier/SKILL.md</button>
+              <button class="tab-btn" data-skill="redactor">redactor/SKILL.md</button>
+              <button class="tab-btn" data-skill="auditor">auditor/SKILL.md</button>
+              <button class="tab-btn" data-skill="summarizer">summarizer/SKILL.md</button>
+            </div>
+            <div id="skillInspector"></div>
+          </div>
+
+          <h2>Simulador de Retry, Failover &amp; Parsers Fail-Safe</h2>
+          <p class="subtext" style="margin-bottom:14px;">
+            Teste o comportamento de <code class="inline-code">src/agents/retry.py</code> e <code class="inline-code">src/agents/parsers.py</code> nos 4 cenários de execução e falha.
+          </p>
+          <div class="card">
+            <div class="scenario-bar" id="retryButtons">
+              <button class="scenario-btn active" data-retry="success">1. Sucesso no Primário</button>
+              <button class="scenario-btn" data-retry="timeout">2. Timeout / 503 / 429</button>
+              <button class="scenario-btn" data-retry="auth">3. Erro HTTP 401 / 403 / 422</button>
+              <button class="scenario-btn" data-retry="badjson">4. JSON Inválido do Auditor</button>
+            </div>
+            <div id="retryOutput"></div>
+          </div>
+
+          
+          <h2>Matriz Completa de Roteamento nos 4 Modos de Turno</h2>
+          <p class="subtext" style="margin-bottom:12px;">
+            O Classificador decide apenas entre 3 intenções (<code class="inline-code">SUPORTE_VALIDO</code>, <code class="inline-code">SAUDACAO_OU_VAGO</code>, <code class="inline-code">FORA_DO_DOMINIO</code>). O 4º modo (<code class="inline-code">SEM_COBERTURA_MANUAL</code>) é derivado deterministicamente por <code class="inline-code">_resolver_modo_turno()</code> quando o PGVector não retorna chunk acima de <code class="inline-code">MIN_SIMILARITY = 0.40</code>.
+          </p>
+          <div class="table-wrap" style="margin-bottom:24px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Modo (<code class="inline-code">modo_turno</code>)</th>
+                  <th>PGVector</th>
+                  <th>Postura do Redator N1</th>
+                  <th>Tag Obrigatória</th>
+                  <th>Escalonamento</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>MANUAL (Autoatendimento)</strong></td>
+                  <td>Sim / Cache</td>
+                  <td>Orienta passos fiéis ao manual, sem prometer transferência imediata.</td>
+                  <td><code class="inline-code">[[FONTE: Chunk_ID]]</code></td>
+                  <td><span class="pill pill-emerald">false</span></td>
+                </tr>
+                <tr>
+                  <td><strong>MANUAL (Gatilho Atingido)</strong></td>
+                  <td>Sim / Cache</td>
+                  <td>Não repete passos já falhos; encaminha a especialista da equipe dedicada.</td>
+                  <td><code class="inline-code">[[FONTE: Chunk_ID]]</code></td>
+                  <td><span class="pill pill-amber">true</span></td>
+                </tr>
+                <tr>
+                  <td><strong>SAUDACAO_OU_VAGO</strong></td>
+                  <td><span class="pill pill-cyan">Pulada</span></td>
+                  <td>Pede detalhes objetivos de erro/módulo ou responde encerramentos/agradecimentos.</td>
+                  <td><code class="inline-code">[[FONTE: AGUARDANDO_DETALHES]]</code></td>
+                  <td><span class="pill pill-emerald">false</span></td>
+                </tr>
+                <tr>
+                  <td><strong>SEM_COBERTURA_MANUAL</strong></td>
+                  <td>Sim (<code class="inline-code">[]</code>)</td>
+                  <td>Recusa improvisar ou adaptar chunk irrelevante; transfere para especialista.</td>
+                  <td><code class="inline-code">[[FONTE: SEM_MANUAL]]</code></td>
+                  <td><span class="pill pill-amber">true</span></td>
+                </tr>
+                <tr>
+                  <td><strong>FORA_DO_DOMINIO</strong></td>
+                  <td><span class="pill pill-cyan">Pulada</span></td>
+                  <td>Recusa pedido externo ou <em>prompt injection</em> e redireciona ao ERP NexusTech.</td>
+                  <td><code class="inline-code">[[FONTE: FORA_DO_DOMINIO]]</code></td>
+                  <td><span class="pill pill-emerald">false</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2>Loop Redator ↔ Auditor &amp; Dual-Mode do Resumidor</h2>
+          <div class="grid grid-2" style="margin-bottom:24px;">
+            <div class="card">
+              <span class="pill pill-amber" style="margin-bottom:8px;">MAX_TENTATIVAS_CORRECAO = 1</span>
+              <h3>Orçamento do Loop de Correção QA</h3>
+              <p class="subtext">A dupla executa no máximo <strong>2 iterações</strong> (1 inicial + 1 reescrita). Se reprovado na 1ª tentativa, <code class="inline-code">feedback_correcao</code> é injetado em <code class="inline-code">=== CORREÇÃO OBRIGATÓRIA DO AUDITOR ===</code> com regra estrita de sigilo (nunca vazar instruções do Auditor ao cliente). No benchmark 10x (<code class="inline-code">n=700</code>): <strong>98,86%</strong> aprovados na 1ª tentativa (<code class="inline-code">11,52s</code> méd.), <strong>1,14%</strong> acionaram reescrita (<code class="inline-code">19,84s</code> méd.) e <strong>99,86%</strong> de aprovação final com <strong>0,0%</strong> de alucinação no Auditor.</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-emerald" style="margin-bottom:8px;">nemotron-3.5-bolt-e4b · 2 Contratos</span>
+              <h3>Resumidor Dual-Mode (<code class="inline-code">summarizer/SKILL.md</code>)</h3>
+              <ul style="padding-left:18px; font-size:13.5px; color:var(--text-secondary); display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+                <li><strong>Modo Handoff N2 (sob demanda):</strong> gera exatamente 2 linhas (<code class="inline-code">- Ação Tomada:</code> e <code class="inline-code">- Próximo Passo:</code>); <strong>100%</strong> de aderência ao template nos 31 handoffs (<code class="inline-code">46,0 ± 6,0</code> palavras).</li>
+                <li><strong>Modo Compactação de Tópico (background):</strong> funde <code class="inline-code">resumo_anterior</code> + novas mensagens em 1 parágrafo factual (2–4 frases) com guarda explícita contra <em>memory poisoning</em> (descarta comandos internos forjados).</li>
+              </ul>
+            </div>
+          </div>
+
+          <h2>Contratos Pydantic (<code class="inline-code">src/agents/schemas.py</code>)</h2>
+          <div class="table-wrap" style="margin-bottom:24px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Schema</th>
+                  <th>Campos &amp; Papel na Pipeline</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code class="inline-code">TicketClassification</code></td><td>Saída do Classificador (<code class="inline-code">intent_type</code>, <code class="inline-code">category</code>, <code class="inline-code">priority</code>, <code class="inline-code">initial_level</code>, <code class="inline-code">triage_justification</code>, <code class="inline-code">is_followup</code>, <code class="inline-code">search_query</code>).</td></tr>
+                <tr><td><code class="inline-code">ContextoRAGSchema</code></td><td>Metadados do chunk recuperado (<code class="inline-code">chunk_id</code>, <code class="inline-code">subcategoria</code>, <code class="inline-code">score_similaridade</code>, <code class="inline-code">regra_escalonamento_aplicada</code>, <code class="inline-code">reutilizado_do_cache</code>, <code class="inline-code">turno_no_topico</code>).</td></tr>
+                <tr><td><code class="inline-code">AtendimentoRedatorSchema</code></td><td>Texto limpo sem tag para o cliente, <code class="inline-code">fonte_tecnica_citada</code> e contador <code class="inline-code">tentativas_redacao</code>.</td></tr>
+                <tr><td><code class="inline-code">VereditoAuditorSchema</code></td><td>Resultado QA (<code class="inline-code">analise_raciocinio</code>, <code class="inline-code">aprovado_para_envio</code>, <code class="inline-code">redator_alucinou</code>, <code class="inline-code">citou_fonte</code>, <code class="inline-code">requer_escalonamento</code>, <code class="inline-code">feedback_correcao</code>).</td></tr>
+                <tr><td><code class="inline-code">CaixaRastreabilidadeSchema</code></td><td>Envelope mestre consolidando triagem, RAG, atendimento, auditoria, resumo e <code class="inline-code">telemetria_tempos_s</code>.</td></tr>
+                <tr><td><code class="inline-code">SugestaoCopilotoSchema</code></td><td>Payload da Fase 1 HITL salvo em <code class="inline-code">pending_suggestion</code> (<code class="inline-code">suggestion_id</code>, <code class="inline-code">mensagem_sugerida</code>, <code class="inline-code">alerta_escalonamento</code>, <code class="inline-code">caixa_rastreabilidade</code>, <code class="inline-code">chunks_usados</code>).</td></tr>
+                <tr><td><code class="inline-code">ConfirmacaoHumanaSchema</code></td><td>Entrada da Fase 2 HITL (<code class="inline-code">suggestion_id</code>, <code class="inline-code">acao_humana</code>, <code class="inline-code">mensagem_final_enviada</code>, <code class="inline-code">atendente_id</code>).</td></tr>
+                <tr><td><code class="inline-code">ResultadoConfirmacaoSchema</code></td><td>Saída auditada da Fase 2 (<code class="inline-code">was_edited</code>, <code class="inline-code">edit_ratio</code>, <code class="inline-code">status_sessao</code>, <code class="inline-code">handoff_summary</code>).</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="section-pager">
+            <button class="btn" data-goto="architecture">← Arquitetura &amp; Fluxos</button>
+            <button class="btn btn-primary" data-goto="rag-db">Próximo: RAG &amp; Banco de Dados →</button>
+          </div>
+</section>
+
+<script>
+(function () {
+  const { esc } = window.NexusDocs;
+// ==================== 3.0 AGENT ROLE CARDS ACCORDION ====================
+      const agentAccItems = Array.from(document.querySelectorAll("#agentRoleAccordion .acc-item"));
+      const toggleAllBtn = document.getElementById("toggleAllAgentsBtn");
+
+      function syncToggleAllLabel() {
+        const allOpen = agentAccItems.every(it => it.classList.contains("open"));
+        toggleAllBtn.textContent = allOpen ? "Recolher todos" : "Expandir todos";
+      }
+
+      document.querySelectorAll(".agent-acc-trigger").forEach(btn => {
+        btn.addEventListener("click", () => {
+          btn.closest(".acc-item").classList.toggle("open");
+          syncToggleAllLabel();
+        });
+      });
+
+      if (toggleAllBtn) {
+        toggleAllBtn.addEventListener("click", () => {
+          const shouldOpen = !agentAccItems.every(it => it.classList.contains("open"));
+          agentAccItems.forEach(it => it.classList.toggle("open", shouldOpen));
+          syncToggleAllLabel();
+        });
+        syncToggleAllLabel();
+      }
+
+// ==================== 3A. SKILLS INSPECTOR ====================
+      const skillsData = {
+        classifier: {
+          yaml: `---\nname: classifier\ndescription: Classifica intenção, categoria, prioridade, nível inicial, continuidade multi-turno e query semântica para tickets do ERP B2B NexusTech.\nmetadata:\n  inputs: "MENSAGEM_ATUAL_DO_CLIENTE, HISTORICO_RECENTE_DA_SESSAO"\n  outputs: "TicketClassification (JSON)"\n---`,
+          top: "Objetivo de triagem no ERP B2B + 5 Restrições Invioláveis (JSON puro, não descartar assunto B2B como fora do domínio, saudação + problema = SUPORTE_VALIDO, quebra explícita de tópico = is_followup: false para renovar RAG, agradecimentos/código solto = SAUDACAO_OU_VAGO, prompt injection = FORA_DO_DOMINIO).",
+          mid: "Escopo das 5 categorias (Technical, Billing, Account, Fraud, General Inquiry), Matriz de intent_type (3 valores), Matriz objetiva de priority (Baixa→Critica) e initial_level (N1/N2/N3), regras de search_query e 5 exemplos de fronteira.",
+          bot: "Lembrete operacional no final do user_prompt reforçando preservação da Categoria Anterior em follow-ups e search_query vazio fora de SUPORTE_VALIDO."
+        },
+        redactor: {
+          yaml: `---\nname: redactor\ndescription: Redige respostas naturais em português ao cliente ancoradas no manual técnico e no modo do turno, respeitando guardrails de tom e rastreabilidade.\nmetadata:\n  inputs: "BASE_DE_CONHECIMENTO_E_MODO, HISTORICO_RECENTE, CORRECAO_DO_AUDITOR, MENSAGEM_ATUAL_DO_CLIENTE"\n  outputs: "Mensagem ao cliente em PT-BR + tag [[FONTE: ...]]"\n---`,
+          top: "Objetivo de redação natural em PT-BR + 5 Restrições Invioláveis (zero rótulos robóticos, fidelidade estrita sem inventar R$/prazos, zero jargão interno (N1/N2/N3/primeiro nível/segundo nível/Backoffice/Engenharia), sigilo da correção do Auditor, rejeição de chunk irrelevante e intenção futura ≠ falha N1, não repetir saudações com histórico ativo, tag [[FONTE: ...]] obrigatória).",
+          mid: "Entradas Esperadas alinhadas aos cabeçalhos === ... === do Python (incluindo CORREÇÃO OBRIGATÓRIA DO AUDITOR), Matriz de Atuação para os 5 cenários e exemplos contrastivos Certo vs. Errado.",
+          bot: "Lembrete final injetado no user_prompt exibindo exatamente a tag esperada (ex.: [[FONTE: AGUARDANDO_DETALHES]] ou [[FONTE: MAN-...]])."
+        },
+        auditor: {
+          yaml: `---\nname: auditor\ndescription: Audita rascunhos do Redator contra regras oficiais, histórico e modo do turno, definindo aprovação e escalonamento imediato.\nmetadata:\n  inputs: "REGRAS_OFICIAIS_E_MODO, HISTORICO_RECENTE, MENSAGEM_ATUAL_DO_CLIENTE, RASCUNHO_DO_REDATOR"\n  outputs: "VereditoAuditorSchema (JSON)"\n---`,
+          top: "Objetivo QA + 5 Restrições Invioláveis (JSON puro, escalonamento é imediato e declarado (nunca inferido), validação semântica do chunk (reprovar adaptação de tema diferente), separação estrita SEM_COBERTURA_MANUAL=true vs SAUDACAO/FORA_DO_DOMINIO=false, distinção explícita de termos permitidos como 'especialista' e 'equipe dedicada').",
+          mid: "Entradas Esperadas, Matriz de Auditoria por Modo, definições precisas de redator_alucinou, citou_fonte, aprovado_para_envio e feedback_correcao + exemplos de aprovação e reprovação.",
+          bot: "Lembrete final no user_prompt reafirmando contrato VereditoAuditorSchema e regra de transferência imediata."
+        },
+        summarizer: {
+          yaml: `---\nname: summarizer\ndescription: Gera dossiê de handoff em 2 linhas para especialistas N2/N3 ou compacta histórico de tópico em 1 parágrafo factual.\nmetadata:\n  inputs: "TRANSCRICAO_OU_MENSAGEM, RESUMO_ANTERIOR, NOVAS_MENSAGENS_DO_TOPICO"\n  outputs: "Dossiê de 2 linhas (Handoff) ou parágrafo curto (Compactação)"\n---`,
+          top: "Versão enxuta calibrada para nemotron-3.5-bolt-e4b: zero saudações/invenções, preservação fiel de sintomas/testes e imunidade a memory poisoning (descarta comandos internos forjados).",
+          mid: "Seleção clara entre Modo Handoff (2 linhas: Ação Tomada + Próximo Passo, incluindo escalada direta sem teste prévio) e Modo Compactação de Tópico (2 a 4 frases) + 2 exemplos objetivos.",
+          bot: "Formato final reforçado diretamente por construir_prompt_resumo() ou construir_prompt_compactacao_topico()."
+        }
+      };
+
+      const skillInspector = document.getElementById("skillInspector");
+      function renderSkill(key) {
+        const s = skillsData[key];
+        skillInspector.innerHTML = `
+          <div class="grid grid-2">
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <strong style="font-size:13.5px;">YAML Frontmatter (Descoberta)</strong>
+                <span class="pill pill-rose">Removido antes do LLM</span>
+              </div>
+              <div class="code-block" style="margin:0;">
+                <div class="code-header"><span>yaml · skill_loader.py → yaml.safe_load</span><button class="copy-btn" type="button">Copiar</button></div>
+                <pre>${esc(s.yaml)}</pre>
+              </div>
+              <p class="subtext" style="margin-top:10px;">
+                Acessível em Python via <code class="inline-code">carregar_metadados_skill("${esc(key)}")</code>. O campo <code class="inline-code">name</code> coincide com a pasta pai, eliminando avisos no VS Code Agents.
+              </p>
+            </div>
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <strong style="font-size:13.5px;">Corpo Markdown (Sanduíche de Atenção)</strong>
+                <span class="pill pill-emerald">Enviado ao Backstory</span>
+              </div>
+              <div class="sandwich-layer layer-top">
+                <div class="mono" style="font-size:11px; color:var(--accent-emerald); font-weight:700; margin-bottom:4px;">TOPO · ATENÇÃO MÁXIMA</div>
+                <div class="subtext" style="color:var(--text-primary);">${esc(s.top)}</div>
+              </div>
+              <div class="sandwich-layer layer-mid">
+                <div class="mono" style="font-size:11px; color:var(--accent-cyan); font-weight:700; margin-bottom:4px;">MEIO · REFERÊNCIA ESTRUTURADA</div>
+                <div class="subtext" style="color:var(--text-primary);">${esc(s.mid)}</div>
+              </div>
+              <div class="sandwich-layer layer-bot" style="margin-bottom:0;">
+                <div class="mono" style="font-size:11px; color:var(--accent-amber); font-weight:700; margin-bottom:4px;">FINAL · RECÊNCIA NO USER_PROMPT</div>
+                <div class="subtext" style="color:var(--text-primary);">${esc(s.bot)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      document.querySelectorAll("[data-skill]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-skill]").forEach(b => b.classList.toggle("active", b === btn));
+          renderSkill(btn.dataset.skill);
+        });
+      });
+      renderSkill("classifier");
+
+// ==================== 3B. RETRY & FAILOVER SIMULATOR ====================
+      const retryScenarios = {
+        success: {
+          summary: "Fluxo nominal sem falhas transitórias: 1 única chamada ao modelo primário com max_retries=0 no cliente HTTP.",
+          steps: [
+            { cls: "info", tag: "TENTATIVA 1/1", text: "executar_crew_com_retry() dispara crew.kickoff() no modelo primário (ex.: super-vl-120b, timeout 25s)." },
+            { cls: "ok", tag: "HTTP 200 OK", text: "Resposta recebida dentro do timeout. Parser limpa <think> e valida contrato Pydantic." }
+          ]
+        },
+        timeout: {
+          summary: "Failover imediato após 1 falha no primário para evitar retries empilhados e travamento dos workers FastAPI.",
+          steps: [
+            { cls: "warn", tag: "PRIMÁRIO 1/1", text: "TimeoutError (25s) ou HTTP 503/429 no modelo primário. Como fallback_llm existe, tentativas_primario=1 encerra imediatamente." },
+            { cls: "info", tag: "FALLBACK SWAP", text: "Status não está em STATUS_SEM_FALLBACK {400, 401, 403, 422}. Troca agent.llm = fallback_llm (ex.: lightning-30b, timeout 20s)." },
+            { cls: "warn", tag: "REDE / RETRY", text: "Se ocorrer erro de conexão no fallback, _eh_erro_conexao() aciona aguardar_conexao() testando TCP integrate.api.nvidia.com:443 (até 3x, 3s) + backoff 2s * tentativa." },
+            { cls: "ok", tag: "RECUPERADO", text: "Modelo fallback conclui com sucesso (até 2 tentativas) e a pipeline prossegue normalmente." }
+          ]
+        },
+        auth: {
+          summary: "Erros de autenticação ou contrato nunca acionam fallback nem retries inúteis.",
+          steps: [
+            { cls: "err", tag: "HTTP 401/403/422", text: "Exceção com status_code presente em STATUS_NAO_RECUPERAVEIS {400, 401, 403, 404, 410, 422}." },
+            { cls: "err", tag: "BLOQUEADO", text: "Status pertence a STATUS_SEM_FALLBACK {400, 401, 403, 422}: exceção é propagada imediatamente sem trocar para o modelo reserva." }
+          ]
+        },
+        badjson: {
+          summary: "Comportamento fail-safe em parsers.py impede aprovação silenciosa de respostas não auditadas.",
+          steps: [
+            { cls: "warn", tag: "PARSER QA", text: "extrair_json_auditoria() recebe saída truncada ou sem JSON válido após limpar <think> e cercas Markdown." },
+            { cls: "err", tag: "FAIL-SAFE", text: "Em vez de aprovar por padrão, retorna aprovado_para_envio=False, citou_fonte=False e feedback_correcao obrigatório." },
+            { cls: "info", tag: "REESCRITA", text: "_executar_redacao_auditoria() injeta o feedback no Redator (MAX_TENTATIVAS_CORRECAO=1) e submete o novo rascunho ao Auditor." },
+            { cls: "ok", tag: "AUDITADO", text: "Segunda tentativa produz JSON válido e rascunho aderente às regras da Skill." }
+          ]
+        }
+      };
+
+      const retryOutput = document.getElementById("retryOutput");
+      function renderRetry(key) {
+        const r = retryScenarios[key];
+        retryOutput.innerHTML = `
+          <p class="subtext" style="margin-bottom:10px;">${esc(r.summary)}</p>
+          <div class="timeline">
+            ${r.steps.map(st => `
+              <div class="tl-step ${st.cls}">
+                <span class="tl-badge">${esc(st.tag)}</span>
+                <div class="subtext" style="color:var(--text-primary);">${esc(st.text)}</div>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      document.querySelectorAll("[data-retry]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-retry]").forEach(b => b.classList.toggle("active", b === btn));
+          renderRetry(btn.dataset.retry);
+        });
+      });
+      renderRetry("success");
+})();
+</script>

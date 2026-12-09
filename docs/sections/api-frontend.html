@@ -1,0 +1,293 @@
+<section class="doc-section" id="sec-api-frontend">
+  <span class="section-eyebrow">06 · Contratos HTTP, Tempo Real &amp; Interface</span>
+  <h1>API, WebSockets &amp; Front-end</h1>
+  <p class="lead">
+    API FastAPI multi-tenant com erros padronizados (<code class="inline-code">ErrorResponse</code>),
+    canais WebSocket isolados em <code class="inline-code">ws_manager.py</code> e interface React em 3 visões com leitura integrada de manuais.
+  </p>
+
+  <div class="grid grid-2" style="margin-bottom:24px;">
+    <div class="card">
+      <span class="pill pill-indigo" style="margin-bottom:8px;">OpenAPI &amp; Padronização de Erros</span>
+      <h3>Contrato <code class="inline-code">ErrorResponse</code></h3>
+      <p class="subtext" style="margin-bottom:10px;">
+        Com a stack rodando, o schema interativo fica em
+        <a href="http://localhost:8000/docs" target="_blank" rel="noopener noreferrer" class="mono" style="color:var(--accent-cyan);">http://localhost:8000/docs</a>.
+        Toda <code class="inline-code">HTTPException</code> é normalizada pelo handler global de <code class="inline-code">src/api/main.py</code>:
+      </p>
+      <div class="code-block" style="margin:0;">
+        <div class="code-header"><span>json · ErrorResponse</span><button class="copy-btn" type="button">Copiar</button></div>
+        <pre>{
+  "error_code": "SESSION_ESCALATED",
+  "message": "Sessão escalada para N2/N3. O atendente N1 não pode mais enviar mensagens.",
+  "detail": null
+}</pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:8px;">Concorrência · src/api/routes.py</span>
+      <h3>Message Coalescing (Debounce + Token)</h3>
+      <ul style="padding-left:18px; font-size:13.5px; color:var(--text-secondary); display:flex; flex-direction:column; gap:8px; margin-top:6px;">
+        <li><strong>Janela configurável:</strong> controlada por <code class="inline-code">COPILOT_DEBOUNCE_SECONDS</code> (padrão <code class="inline-code">2.5s</code>; use <code class="inline-code">0</code> para desativar espera em testes).</li>
+        <li><strong>Agrupamento:</strong> cada <code class="inline-code">POST /messages</code> grava no buffer <code class="inline-code">pending_client_messages</code>, notifica o N1 via WS e chama <code class="inline-code">_cancelar_processamento_sessao()</code>.</li>
+        <li><strong>Descarte seguro:</strong> ao expirar o timer, concatena as frases com <code class="inline-code">\n</code>. Antes de emitir <code class="inline-code">copilot.suggestion_ready</code>, valida <code class="inline-code">_generation_tokens[session_id]</code> — resultados obsoletos são descartados em silêncio.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Catálogo Filtrável de Endpoints REST</h2>
+  <div class="scenario-bar" id="endpointFilters">
+    <button class="scenario-btn active" data-ep="all">Todos (15)</button>
+    <button class="scenario-btn" data-ep="infra">Infra &amp; Manuais</button>
+    <button class="scenario-btn" data-ep="n1">Sessões &amp; N1</button>
+    <button class="scenario-btn" data-ep="specialist">Especialista N2/N3</button>
+    <button class="scenario-btn" data-ep="close">Encerramento</button>
+  </div>
+  <div class="table-wrap" style="margin-bottom:24px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Método</th>
+          <th>Endpoint</th>
+          <th>Status</th>
+          <th>Regras &amp; Comportamento</th>
+        </tr>
+      </thead>
+      <tbody id="endpointsBody"></tbody>
+    </table>
+  </div>
+
+  <h2>Comparador Interativo de Privacidade (<code class="inline-code">?view=client</code> vs <code class="inline-code">?view=agent</code>)</h2>
+  <p class="subtext" style="margin-bottom:12px;">
+    Alterna entre a visualização lado a lado e foco individual para conferir a sanitização estrita na fronteira pública da API.
+  </p>
+  <div class="card" style="margin-bottom:24px;">
+    <div class="tabs" id="privacyTabs">
+      <button class="tab-btn active" data-priv="both">Lado a Lado</button>
+      <button class="tab-btn" data-priv="client">Apenas ?view=client</button>
+      <button class="tab-btn" data-priv="agent">Apenas ?view=agent</button>
+      <button class="tab-btn" data-priv="escalated">WS session.escalated</button>
+    </div>
+    <div id="privacyView"></div>
+  </div>
+
+  <h2>Canais e Eventos WebSocket (<code class="inline-code">ws_manager.py</code>)</h2>
+  <div class="grid grid-3" style="margin-bottom:16px;">
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:8px;">Cliente</span>
+      <div class="mono" style="font-size:12.5px; margin-bottom:6px;">/ws/client/{session_id}</div>
+      <p class="subtext">Indexado por <code class="inline-code">(tenant_id, session_id)</code>. Envia <code class="inline-code">typing</code> → retransmite <code class="inline-code">client.typing</code> para N1 e Especialista.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-indigo" style="margin-bottom:8px;">Atendente N1</span>
+      <div class="mono" style="font-size:12.5px; margin-bottom:6px;">/ws/agent?tenant_id=...</div>
+      <p class="subtext">Indexado por <code class="inline-code">tenant_id</code>. Recebe fila, sugestões, erros do copiloto e envia <code class="inline-code">agent.typing</code>.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-amber" style="margin-bottom:8px;">Especialista N2/N3</span>
+      <div class="mono" style="font-size:12.5px; margin-bottom:6px;">/ws/specialist?tenant_id=...</div>
+      <p class="subtext">Indexado por <code class="inline-code">tenant_id</code>. Recebe sessões escaladas, dossiês e troca mensagens diretas com o cliente.</p>
+    </div>
+  </div>
+
+  <div class="table-wrap" style="margin-bottom:24px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Evento (<code class="inline-code">type</code>)</th>
+          <th>Destinatários</th>
+          <th>Finalidade</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code class="inline-code">client.message_received</code></td><td>N1 (e Especialista se <code class="inline-code">ESCALADA_N2</code>)</td><td>Exibe cada mensagem do cliente em tempo real antes mesmo do debounce encerrar.</td></tr>
+        <tr><td><code class="inline-code">copilot.processing</code></td><td>N1</td><td>Sinaliza <code class="inline-code">IA_PROCESSANDO</code> durante execução da pipeline.</td></tr>
+        <tr><td><code class="inline-code">copilot.suggestion_ready</code></td><td>N1</td><td>Entrega rascunho, mensagens pendentes, triagem, <code class="inline-code">rag_contexto</code>, auditoria e telemetria.</td></tr>
+        <tr><td><code class="inline-code">copilot.error</code></td><td>N1</td><td>Notifica erro na geração para o N1 responder manualmente.</td></tr>
+        <tr><td><code class="inline-code">agent.message_sent</code></td><td>Cliente, N1</td><td>Publica resposta confirmada/editada pelo N1 ou aviso de escalonamento.</td></tr>
+        <tr><td><code class="inline-code">specialist.message_sent</code></td><td>Cliente, N1, Especialista</td><td>Publica mensagem enviada diretamente pelo Especialista N2/N3.</td></tr>
+        <tr><td><code class="inline-code">session.escalated</code></td><td>Cliente (sanitizado), N1, Especialista</td><td>Transfere posse para <code class="inline-code">ESCALADA_N2</code> e entrega <code class="inline-code">handoff_summary</code> aos perfis internos.</td></tr>
+        <tr><td><code class="inline-code">session.closed</code></td><td>Cliente, N1, Especialista</td><td>Encerra o chat informando <code class="inline-code">closed_by</code> (<code class="inline-code">CLIENT</code>, <code class="inline-code">HUMAN_N1</code> ou <code class="inline-code">SPECIALIST_N2</code>).</td></tr>
+        <tr><td><code class="inline-code">*.typing</code></td><td>Perfis opostos</td><td>Indicadores de digitação (<code class="inline-code">client.typing</code>, <code class="inline-code">agent.typing</code>, <code class="inline-code">specialist.typing</code>).</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>As 3 Visões React + Modal de Manuais</h2>
+  <div class="grid grid-2">
+    <div class="card">
+      <span class="pill pill-cyan" style="margin-bottom:8px;">?role=client</span>
+      <h3>ClientView.jsx</h3>
+      <p class="subtext">Cria sessão, permite rajadas consecutivas de mensagens, exibe indicador de digitação, botão de encerramento próprio e deduplica avisos quando <code class="inline-code">agent.message_sent</code> e <code class="inline-code">session.escalated</code> chegam em sequência.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-indigo" style="margin-bottom:8px;">?role=agent</span>
+      <h3>AgentView.jsx</h3>
+      <p class="subtext">Fila de sessões, visualização em tempo real de todas as mensagens pendentes, editor do rascunho da IA, botão <strong>Escalate to N2</strong> sempre ativo em sessões abertas, painel <em>Why This Response?</em> e badge <code class="inline-code">RAG Chunk ID</code> clicável.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-amber" style="margin-bottom:8px;">?role=specialist</span>
+      <h3>SpecialistView.jsx</h3>
+      <p class="subtext">Fila de tickets em <code class="inline-code">ESCALADA_N2</code>, dossiê <code class="inline-code">handoff_summary</code>, motivo de escalonamento do Auditor, chat direto com o cliente, resolução do chamado e acesso ao manual citado.</p>
+    </div>
+    <div class="card">
+      <span class="pill pill-emerald" style="margin-bottom:8px;">Compartilhado N1 &amp; N2/N3</span>
+      <h3>ManualModal.jsx</h3>
+      <p class="subtext">Modal reutilizável acionado ao clicar em qualquer badge <code class="inline-code">MAN-XXXX-001-SEC-XX</code>, consultando <code class="inline-code">GET /api/v1/manuals/{chunk_id}</code> com abas <strong>Seção Citada</strong> e <strong>Manual Completo</strong>.</p>
+    </div>
+  </div>
+
+  <div class="section-pager">
+    <button class="btn" data-goto="rag-db">← RAG &amp; Banco de Dados</button>
+    <button class="btn btn-primary" data-goto="maintenance">Próximo: Manutenção &amp; Operação →</button>
+  </div>
+</section>
+
+<script>
+(function () {
+  const { esc } = window.NexusDocs;
+
+  // ==================== FILTERABLE ENDPOINTS ====================
+  const endpoints = [
+    { cat: "infra", m: "GET", path: "/health", st: "200", desc: "Liveness check rápido da API FastAPI." },
+    { cat: "infra", m: "GET", path: "/ready", st: "200 / 503", desc: "Readiness check executando SELECT 1 no PostgreSQL (DATABASE_UNAVAILABLE em falha)." },
+    { cat: "infra", m: "GET", path: "/api/v1/manuals/{chunk_id}", st: "200 / 404", desc: "Resolve chunk_id ou doc_id via manual_loader.py devolvendo seção citada + manual completo." },
+    { cat: "n1", m: "POST", path: "/api/v1/sessions", st: "201", desc: "Cria sessão do cliente (customer_name obrigatório, customer_external_id opcional)." },
+    { cat: "n1", m: "GET", path: "/api/v1/sessions", st: "200", desc: "Lista sessões do tenant com filtro opcional ?status=ABERTA,AGUARDANDO_N1." },
+    { cat: "n1", m: "GET", path: "/api/v1/sessions/{session_id}/messages", st: "200 / 404", desc: "Retorna histórico conforme ?view=client (sanitizado) ou ?view=agent (completo)." },
+    { cat: "n1", m: "POST", path: "/api/v1/sessions/{session_id}/messages", st: "202 / 409", desc: "Acumula no buffer pending_client_messages com debounce 2.5s; em ESCALADA_N2 entrega direto ao especialista; 409 se ENCERRADA." },
+    { cat: "n1", m: "POST", path: "/api/v1/sessions/{session_id}/suggestions/{suggestion_id}/confirm", st: "200 / 403 / 404", desc: "Confirma ação humana N1, calcula edit_ratio e gera handoff_summary se ESCALADA_N2. Bloqueado com 403 se já escalada." },
+    { cat: "n1", m: "POST", path: "/api/v1/sessions/{session_id}/escalate", st: "200 / 409", desc: "Escalonamento livre a qualquer momento (com aviso opcional ou padrão), gerando handoff_summary." },
+    { cat: "specialist", m: "GET", path: "/api/v1/specialist/queue", st: "200", desc: "Lista fila de sessões em ESCALADA_N2 com handoff_summary e escalated_at." },
+    { cat: "specialist", m: "GET", path: "/api/v1/specialist/sessions/{session_id}", st: "200 / 404", desc: "Dossiê completo: transcrição, handoff_summary, last_chunk_id e auditor_escalation_reason." },
+    { cat: "specialist", m: "POST", path: "/api/v1/specialist/sessions/{session_id}/messages", st: "200 / 409", desc: "Envia resposta direta do especialista (SPECIALIST_N2). Exige status ESCALADA_N2 (409 caso contrário)." },
+    { cat: "close", m: "POST", path: "/api/v1/sessions/{session_id}/close", st: "200 / 403", desc: "Encerramento pelo N1 (closed_by=HUMAN_N1). Retorna 403 SESSION_ESCALATED se sob posse N2." },
+    { cat: "close", m: "POST", path: "/api/v1/sessions/{session_id}/client-close", st: "200 / 404", desc: "Encerramento pelo próprio Cliente (closed_by=CLIENT) em qualquer status ativo." },
+    { cat: "close", m: "POST", path: "/api/v1/specialist/sessions/{session_id}/resolve", st: "200 / 404", desc: "Resolução e encerramento pelo Especialista N2/N3 (closed_by=SPECIALIST_N2)." }
+  ];
+
+  const endpointsBody = document.getElementById("endpointsBody");
+  function renderEndpoints(filter) {
+    const list = filter === "all" ? endpoints : endpoints.filter(e => e.cat === filter);
+    endpointsBody.innerHTML = list.map(ep => `
+      <tr>
+        <td><span class="method ${ep.m === 'GET' ? 'm-get' : 'm-post'}">${ep.m}</span></td>
+        <td><code class="inline-code">${esc(ep.path)}</code></td>
+        <td class="mono" style="font-size:12px; white-space:nowrap;">${esc(ep.st)}</td>
+        <td>${esc(ep.desc)}</td>
+      </tr>
+    `).join("");
+  }
+
+  document.querySelectorAll("[data-ep]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-ep]").forEach(b => b.classList.toggle("active", b === btn));
+      renderEndpoints(btn.dataset.ep);
+    });
+  });
+  renderEndpoints("all");
+  document.querySelector('[data-ep="all"]').textContent = `Todos (${endpoints.length})`;
+
+  // ==================== PRIVACY COMPARATOR ====================
+  const clientPayloadHtml = `{
+  "session_id": "f737f146-...",
+  "status": "AGUARDANDO_N1",
+  "messages": [
+    { "sender_role": "CLIENT", "content": "Oi" },
+    <span class="diff-safe">{ "sender_role": "CLIENT", "content": "Dashboard travou" } // mesclada</span>
+  ],
+  <span class="diff-hidden">"pending_suggestion": null,          // NUNCA exposto</span>
+  <span class="diff-hidden">"pending_client_messages": [],       // já mesclado</span>
+  <span class="diff-hidden">"categoria_atual": null,             // sanitizado</span>
+  <span class="diff-hidden">"turnos_no_topico_atual": null       // sanitizado</span>
+}`;
+
+  const agentPayloadHtml = `{
+  "session_id": "f737f146-...",
+  "status": "AGUARDANDO_N1",
+  "messages": [ ... ],
+  "pending_client_messages": [
+    { "sender_role": "CLIENT", "content": "Dashboard travou" }
+  ],
+  <span class="diff-safe">"pending_suggestion": {
+    "suggestion_id": "SUG-8a91bc02",
+    "mensagem_sugerida": "Limpe o cache...",
+    "alerta_escalonamento": false,
+    "caixa_rastreabilidade": { "rag_contexto": {...}, "auditoria": {...} }
+  },</span>
+  <span class="diff-safe">"categoria_atual": "Technical",</span>
+  <span class="diff-safe">"turnos_no_topico_atual": 1</span>
+}`;
+
+  const escalatedHtml = `// Evento WS session.escalated enviado ao CLIENTE:
+{
+  "type": "session.escalated",
+  "data": {
+    "session_id": "f737f146-...",
+    "status": "ESCALADA_N2",
+    <span class="diff-safe">"system_notice": "Estou encaminhando o seu atendimento para um especialista..."</span>
+    <span class="diff-hidden">// SEM handoff_summary, SEM chunk_id, SEM score ou auditoria</span>
+  }
+}
+
+// Evento WS session.escalated enviado ao N1 e ESPECIALISTA N2/N3:
+{
+  "type": "session.escalated",
+  "data": {
+    "session_id": "f737f146-...",
+    "status": "ESCALADA_N2",
+    <span class="diff-safe">"handoff_summary": "- Ação Tomada: ...\\n- Próximo Passo: ...",</span>
+    <span class="diff-safe">"categoria_atual": "Technical",</span>
+    "escalated_at": "2026-12-02T14:32:10+00:00"
+  }
+}`;
+
+  const privacyView = document.getElementById("privacyView");
+  function renderPrivacy(mode) {
+    if (mode === "both") {
+      privacyView.innerHTML = `
+        <div class="grid grid-2">
+          <div class="code-block" style="margin:0;">
+            <div class="code-header"><span>GET /messages?view=client (Público · Sanitizado)</span><button class="copy-btn" type="button">Copiar</button></div>
+            <pre>${clientPayloadHtml}</pre>
+          </div>
+          <div class="code-block" style="margin:0;">
+            <div class="code-header"><span>GET /messages?view=agent (Interno · Completo)</span><button class="copy-btn" type="button">Copiar</button></div>
+            <pre>${agentPayloadHtml}</pre>
+          </div>
+        </div>
+      `;
+    } else if (mode === "client") {
+      privacyView.innerHTML = `
+        <div class="code-block" style="margin:0;">
+          <div class="code-header"><span>GET /messages?view=client (Público · Sanitizado)</span><button class="copy-btn" type="button">Copiar</button></div>
+          <pre>${clientPayloadHtml}</pre>
+        </div>
+      `;
+    } else if (mode === "agent") {
+      privacyView.innerHTML = `
+        <div class="code-block" style="margin:0;">
+          <div class="code-header"><span>GET /messages?view=agent (Interno · Completo)</span><button class="copy-btn" type="button">Copiar</button></div>
+          <pre>${agentPayloadHtml}</pre>
+        </div>
+      `;
+    } else {
+      privacyView.innerHTML = `
+        <div class="code-block" style="margin:0;">
+          <div class="code-header"><span>WebSocket · session.escalated (Sanitizado vs Interno)</span><button class="copy-btn" type="button">Copiar</button></div>
+          <pre>${escalatedHtml}</pre>
+        </div>
+      `;
+    }
+  }
+
+  document.querySelectorAll("[data-priv]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-priv]").forEach(b => b.classList.toggle("active", b === btn));
+      renderPrivacy(btn.dataset.priv);
+    });
+  });
+  renderPrivacy("both");
+})();
+</script>
