@@ -51,8 +51,8 @@ DEFAULT_AGENT_MODELS: dict[str, dict[str, dict[str, Any]]] = {
         "fallback": {"model": "nvidia/nemotron-3-ultra-550b-a55b", "enable_thinking": False},
     },
     "summarizer": {
-        "primary": {"model": "nvidia/nemotron-3.5-bolt-e4b", "enable_thinking": False},
-        "fallback": {"model": "nvidia/nemotron-3.5-lightning-30b-a3b", "enable_thinking": False},
+        "primary": {"model": "nvidia/nemotron-3.5-lightning-30b-a3b", "enable_thinking": False},
+        "fallback": {"model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "enable_thinking": False},
     },
 }
 

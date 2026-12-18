@@ -2,7 +2,7 @@ import socket
 import time
 
 STATUS_NAO_RECUPERAVEIS = {400, 401, 403, 404, 410, 422}
-STATUS_SEM_FALLBACK = {400, 401, 403, 422}
+STATUS_SEM_FALLBACK = {401, 403, 422}
 
 
 def aguardar_conexao(
